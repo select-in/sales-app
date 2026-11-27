@@ -48,3 +48,31 @@ function 열매핑_확인() {
   Logger.log(JSON.stringify(out));
   return out;
 }
+
+/* ===== 행 고유ID (2026-11-27) — Code.gs 맨 끝에 추가, getSheetItems·parseRow 2곳 수정 =====
+ * getSheetItems: getRange(..., 32) → Math.max(32, sheet.getLastColumn()) 후 ROW_IDS_ = ensureRowIds_(sheet, rows);
+ * parseRow: sourceRowId = (ROW_IDS_ && ROW_IDS_[rowNumber]) || 'sheet-' + sheetId + '-row-' + rowNumber;
+ * 예전엔 '몇 번째 행'을 ID로 써서, 필터로 정렬하면 다른 공구의 캘린더·노션에 덮어쓸 위험.
+ * 숨긴 「고유ID」 열(AH)에 기존 ID(sheet-…-row-N)를 옮겨 적어 연결 유지. 새 행·복사 행은 새 ID 발급. */
+var ROW_IDS_ = null;
+function ensureRowIds_(sheet, rows) {
+  var lastCol = sheet.getLastColumn();
+  var hdr = sheet.getRange(COL_HEADER_ROW_, 1, 1, lastCol).getDisplayValues()[0].map(colNorm_);
+  var c = hdr.indexOf('고유ID');
+  if (c < 0) return null;
+  var sid = sheet.getSheetId(), map = {}, seen = {};
+  rows.forEach(function (r, i) {
+    var rowNo = CONFIG.START_ROW + i;
+    var title = String(r[CONFIG.COL_TITLE - 1] || '').trim();
+    var id = String(r[c] == null ? '' : r[c]).trim();
+    if (id && seen[id]) id = '';
+    if (!id && title && AUTO_FILL.PLACEHOLDERS.indexOf(title) === -1) {
+      var cell = sheet.getRange(rowNo, c + 1);
+      if (String(sheet.getRange(rowNo, CONFIG.COL_TITLE).getValue() || '').trim() !== title) return;
+      id = 'sheet-' + sid + '-id-' + Utilities.getUuid().slice(0, 8);
+      cell.setValue(id);
+    }
+    if (id) { seen[id] = 1; map[rowNo] = id; }
+  });
+  return map;
+}
