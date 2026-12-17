@@ -1,0 +1,77 @@
+// node tools/settle.test.mjs — 실제 매출판·통장에 접근하지 않는 교차 검증
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const hub = fs.readFileSync('apps-script/허브.gs','utf8');
+const html = fs.readFileSync('docs/ops_admin/index.html','utf8');
+const ctx = vm.createContext({ Date, S:{}, today:()=> '2026-12-25' });
+vm.runInContext(hub,ctx);
+ctx.hubRolesV2_=()=>{};
+ctx.hubOut_=x=>x;
+for(const role of ['직원','관리자']){
+  ctx.hubVerify_=()=>({role});
+  for(const action of ['bank_list','bank_put','bank_set','settle_paid']){
+    const result=ctx.doPost({postData:{contents:JSON.stringify({action})}});
+    assert.match(result.error,/총괄만/);
+  }
+}
+vm.runInContext(html.match(/function ymdAdd.*$/m)[0]+'\n'+html.slice(html.indexOf('var ST = {ym:'),html.indexOf('function stLoad()')),ctx);
+const day='2026-12-10', corp='셀렉트인', me={name:'테스트'};
+ctx.ST.ym='2026-12';
+ctx.SALES={cols:['date','corp','platform','settle','payDay'],rows:[]};
+const sale=(amount,date=day)=>[day,corp,'크림',amount,date];
+for(const [date,amt,diff,status] of [
+  ['2026-12-08',100000,0,'미입금'], ['2026-12-09',100000,1000,'통장일치'],
+  ['2026-12-14',2000000,-2000,'통장일치'], ['2026-12-15',100000,0,'미입금'],
+  [day,100000,1001,'금액 다름'], [day,100000,-3000,'금액 다름'], [day,100000,3001,'미입금']
+]){
+  ctx.SALES.rows=[sale(amt)];
+  ctx.ST.bank=[{date,ent:corp,memo:'크림',in:amt+diff}];
+  assert.equal(ctx.stCalc().gs[0].st,status);
+}
+ctx.SALES.rows=[sale(102000),sale(100000,'2026-12-11')];
+ctx.ST.bank=[{date:day,ent:corp,memo:'크림',in:100000}];
+assert.equal(ctx.stCalc().gs[1].st,'통장일치');
+const sheets={안내:[[],[],[],[]],우리:[['거래일시','출금금액','입금금액','적요','기재내용'],[new Date(2026,11,10,23,59),0,'1,000','이체','크림']]};
+const [tx]=ctx.stParse({read:()=>({SheetNames:Object.keys(sheets),Sheets:sheets}),utils:{sheet_to_json:s=>s}},[]);
+assert.deepEqual([tx.date,tx.time,tx.in,tx.memo],[day,'23:59',1000,'이체 크림']);
+
+const writes=[];
+let formula=false;
+function sheet(rows){
+  return {
+    getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,getDataRange:()=>({getValues:()=>rows}),
+    getRange:(r,c,n=1,w=1)=>({
+      getValues:()=>rows.slice(r-1,r-1+n).map(row=>row.slice(c-1,c-1+w)),
+      getFormulas:()=>rows.map((_,i)=>[formula&&i===1?'=1':'']),
+      getA1Notation:()=>String.fromCharCode(64+c)+r,
+      setValues:values=>rows.push(...values),setValue:v=>{rows[r-1][c-1]=v;}
+    }),
+    getRangeList:cells=>({setValue:v=>writes.push(...cells.map(c=>c+'='+v))})
+  };
+}
+const bank=[[...ctx.HUB_TABS['통장내역']].reverse()];
+ctx.hubSheet_=()=>sheet(bank);
+ctx.hubNow_=()=>day;
+const entry={...tx,id:'a',ent:corp,memo:'=1'};
+assert.equal(ctx.hubBankPut_([entry,entry],me).dup,1);
+assert.equal(ctx.hubBankPut_([entry],me).dup,1);
+assert.ok(ctx.hubBankPut_(Array(5001).fill(entry),me).error);
+assert.equal(ctx.hubBankPut_(Array(5000).fill(entry),me).dup,5000);
+assert.equal(bank[1][bank[0].indexOf('시간')],"'23:59");
+assert.equal(bank[1][bank[0].indexOf('적요')],"'=1");
+const row=[day,'','사방넷',1,100,'사방넷','','크림',day,''];
+const change=(i,v)=>row.map((x,j)=>j===i?v:x);
+const sales=sheet([['날짜','법인','채널그룹','주문건수','매출액','채널','쇼핑몰ID','쇼핑몰','입금예정일','입금확인(Y)'],
+  row,change(1,'제외'),change(6,ctx.HUB_SBN_SKIP[0]),change(1,corp),change(7,'다른몰'),change(8,'2026-12-12'),change(9,'Y')]);
+ctx.SpreadsheetApp={openById:()=>({getSheetByName:()=>sales})};
+const confirm=()=>ctx.hubSettlePaid_([{payDay:day,corp:'확인필요',pf:'크림',bank:['a']}],me);
+formula=true;
+assert.ok(confirm().error);
+assert.equal(writes.length,0);
+formula=false;
+assert.equal(confirm().rows,1);
+assert.ok(confirm().error); // 이미 매칭한 통장 거래
+assert.deepEqual(writes,['J2=Y']);
+console.log('정산 대사·우리은행·통장 저장·입금확인 검증 통과');
