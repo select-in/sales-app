@@ -882,6 +882,7 @@ var MENU = [
   {grp:'매출', ic:'chart-bar', items:[
     {k:'sales',t:'매출',ic:'chart-bar'},
     {k:'close',t:'월 마감',ic:'calendar-check'},
+    {k:'settle',t:'정산 · 입금',ic:'building-bank',owner:1},
     {k:'orders',t:'주문 · 발주',ic:'truck-delivery',soon:1}]},
   {grp:'공구 · 마케팅', ic:'speakerphone', items:[
     {k:'gonggu',t:'공동구매',ic:'users-group'},
@@ -1365,6 +1366,244 @@ function arLoad(){
   return api('archive_list',{}).then(function(j){ AR.d=j; arDraw(); })
     .catch(function(e){ var m=String(e&&e.message||''); el.innerHTML='<div class="card"><div class="empty" style="overflow-wrap:anywhere">'+(m==='unknown_action'?'보관함 서버 기능이 곧 켜져요 (서버 새 버전 배포 대기 중). 다른 메뉴는 그대로 쓰시면 돼요.':'보관함을 불러오지 못했어요 · '+esc(m))+'</div></div>'; });
 }
+/* ===================== 정산 · 입금 (총괄 전용) =====================
+ * 정산 예정 = 매출판(사방넷 API·스마트스토어 연동)의 정산예정액·입금예정일·입금확인 — 'sales' 응답 그대로 (자동)
+ * 통장 = OPS DB 「통장내역」 (은행 엑셀 올리기) → 입금예정일 × 법인 × 플랫폼 묶음과 자동 대사 → 확인하면 매출판 입금확인 Y */
+var ST = {ym:'', corp:'전체', tab:'match', bank:null, bankKey:'', f:''};
+var ST_KW_DEF = [['스마트스토어|네이버|스토어팜','네이버'],['크림|kream','크림'],['포이즌|poizon','POIZON|포이즌|득물'],['지마켓|G마켓|옥션|ESM|gmarket|auction','G마켓|지마켓|옥션|이베이'],['11번가|11st','11번가|에스케이플래닛|SK플래닛'],['무신사','무신사'],['29cm','29CM|에이플러스비'],['에이블리','에이블리'],['지그재그|zigzag','카카오스타일|지그재그'],['롯데온','롯데'],['SSG|신세계','에스에스지|SSG'],['오늘의집','버킷플레이스'],['카카오','카카오']];
+var ST_CATS = ['플랫폼정산','도소매입금','기타입금','매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','세금','금융비용','내부이체','기타지출'];
+var ST_OPEX = ['매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','기타지출'];
+var ST_RULES = [['급여|월급|상여|국민연금|건강보험|고용보험|근로복지','인건비','out'],['CJ|대한통운|택배|로젠|한진|우체국','물류비','out'],['페이스북|FACEBK|META|메타|광고','광고비','out'],['임대|월세|관리비','임차료','out'],['국세|세무서|지방세|부가세|원천세','세금','out'],['카드','카드대금','out'],['이자|대출','금융비용',''],['사방넷|카페24|수수료','지급수수료','out']];
+function stKw(){ try{ var v=S.config&&S.config.settle_kw&&S.config.settle_kw.value; var x=v?JSON.parse(v):null; if(Array.isArray(x)&&x.length) return x; }catch(e){} return ST_KW_DEF; }
+function stRx(p){ try{ return p?new RegExp(p,'i'):null; }catch(e){ return null; } }
+function stKwFor(pf){ var L=stKw(); for(var i=0;i<L.length;i++){ var r=stRx(L[i][0]); if(r&&r.test(pf)) return L[i][1]||''; } return ''; }
+function stDd(a,b){ return Math.round((Date.parse(a)-Date.parse(b))/864e5); }
+function stCat(t){
+  if(t.cat) return t.cat; if(t.match) return '플랫폼정산';
+  if(t['in']>0){ var L=stKw(); for(var i=0;i<L.length;i++){ var r=stRx(L[i][1]); if(r&&r.test(t.memo)) return '플랫폼정산'; } }
+  for(var j=0;j<ST_RULES.length;j++){ var x=ST_RULES[j], r2=stRx(x[0]); if(!r2||!r2.test(t.memo)) continue; if(x[2]==='out'&&!(t.out>0)) continue; return x[1]; }
+  return t['in']>0?'기타입금':'기타지출';
+}
+function stYms(){
+  var m={}, td=today().slice(0,7); m[td]=1;
+  if(SALES&&SALES.cols){ var i=SALES.cols.indexOf('payDay'), j=SALES.cols.indexOf('date'); SALES.rows.forEach(function(r){ if(r[i]) m[String(r[i]).slice(0,7)]=1; if(r[j]) m[String(r[j]).slice(0,7)]=1; }); }
+  (ST.bank||[]).forEach(function(t){ if(t.date) m[String(t.date).slice(0,7)]=1; });
+  return Object.keys(m).sort().reverse().slice(0,18);
+}
+function stMonthOptions(){ return stYms().map(function(m){ return '<option value="'+esc(m)+'"'+(m===ST.ym?' selected':'')+'>'+esc(m.slice(0,4))+'년 '+(+m.slice(5))+'월</option>'; }).join(''); }
+function stRange(){ var e=ymdAdd(ST.ym+'-01',40).slice(0,7)+'-01'; return {a:ymdAdd(ST.ym+'-01',-5), b:ymdAdd(e,6), end:ymdAdd(e,-1)}; }
+function stBankLoad(force){
+  var rg=stRange(), key=rg.a+'|'+rg.b;
+  if(!force&&ST.bank&&ST.bankKey===key) return Promise.resolve(ST.bank);
+  return api('bank_list',{from:rg.a,to:rg.b}).then(function(j){ var C=j.cols||[]; ST.bank=(j.rows||[]).map(function(r){ var o={}; C.forEach(function(k,i){ o[k]=r[i]; }); return o; }); ST.bankKey=key; return ST.bank; });
+}
+function stCalc(){
+  var C=SALES.cols, ix=function(k){ return C.indexOf(k); };
+  var iD=ix('date'),iC=ix('corp'),iP=ix('platform'),iA=ix('amt'),iS=ix('settle'),iPD=ix('payDay'),iPa=ix('paid'),iL=ix('live');
+  var rg=stRange(), td=today(), G={};
+  SALES.rows.forEach(function(r){
+    if(r[iL]) return;
+    var pd=r[iPD]||'', inM=pd?pd.slice(0,7)===ST.ym:String(r[iD]).slice(0,7)===ST.ym; if(!inM) return;
+    if(ST.corp!=='전체'&&r[iC]!==ST.corp) return;
+    var k=JSON.stringify([pd,r[iC],r[iP]]), g=G[k]||(G[k]={payDay:pd,corp:r[iC],pf:r[iP],amt:0,settle:0,paid:0,unpaid:0,from:r[iD],to:r[iD]});
+    var s=+r[iS]||0; g.amt+=+r[iA]||0; g.settle+=s; if(r[iPa]) g.paid+=s; else g.unpaid+=s;
+    if(r[iD]<g.from) g.from=r[iD]; if(r[iD]>g.to) g.to=r[iD];
+  });
+  var bank=(ST.bank||[]).map(function(t){ return Object.assign({},t,{cat2:stCat(t),used:!!t.match}); });
+  var gs=Object.keys(G).map(function(k){ return G[k]; }).filter(function(g){ return g.settle>0; }).sort(function(a,b){ return (a.payDay||'9')<(b.payDay||'9')?-1:(a.payDay||'9')>(b.payDay||'9')?1:b.settle-a.settle; });
+  // 먼저 모든 묶음의 통장일치를 찾고 남은 거래에서만 금액 차이를 확인
+  [true,false].forEach(function(exact){
+    gs.forEach(function(g){
+      if(g.st) return;
+      if(g.unpaid<=0){ g.st='확인완료'; return; }
+      var rx=stRx(stKwFor(g.pf));
+      if(g.payDay&&rx){
+        var tol=exact?Math.max(1000,g.unpaid*0.001):g.unpaid*0.03;
+        var diff=function(t){ return Math.abs(t['in']-g.unpaid); };
+        var hit=bank.filter(function(t){
+          var d=stDd(t.date,g.payDay);
+          return !t.used&&t['in']>0&&t.ent===g.corp&&d>=-1&&d<=4&&diff(t)<=tol&&rx.test(t.memo);
+        }).sort(function(a,b){
+          var near=Math.abs(stDd(a.date,g.payDay))-Math.abs(stDd(b.date,g.payDay));
+          return exact?near||diff(a)-diff(b):diff(a)-diff(b)||near;
+        })[0];
+        if(hit){ hit.used=true; g.bank=hit; g.st=exact?'통장일치':'금액 다름'; return; }
+      }
+      if(!exact) g.st=!g.payDay?'예정일없음':g.payDay>td?'예정':!rx?'키워드없음':stDd(td,g.payDay)<=1?'확인중':'미입금';
+    });
+  });
+  var bm=bank.filter(function(t){ return t.date>=ST.ym+'-01'&&t.date<=rg.end&&(ST.corp==='전체'||t.ent===ST.corp); });
+  var unk=bm.filter(function(t){ return t['in']>0&&!t.used&&t.cat2==='플랫폼정산'; });
+  return {gs:gs, bank:bm, unk:unk};
+}
+function stPill(s){ var c={'확인완료':'g','통장일치':'b','금액 다름':'a','미입금':'r','키워드없음':'a','확인중':'','예정':'','예정일없음':''}[s]||''; return '<span class="pill '+c+'">'+esc(s)+'</span>'; }
+function stConfirm(list, btn){
+  if(!isOwner()||!list.length) return;
+  if(btn){ btn.disabled=true; }
+  api('settle_paid',{items:list.map(function(g){ return {payDay:g.payDay,corp:g.corp,pf:g.pf,bank:g.bank?[g.bank.id]:[]}; })}).then(function(j){
+    toast('입금확인 '+won(j.groups||0)+'묶음 · 매출판 '+won(j.rows||0)+'행 Y 처리');
+    SALES=null; return Promise.all([salesLoad(true), stBankLoad(true)]);
+  }).then(stDraw).catch(function(e){ fail(e); if(btn) btn.disabled=false; });
+}
+function stDraw(){
+  var el=$('stbox'); if(!el) return;
+  if(!SALES||!SALES.cols||SALES.cols.indexOf('payDay')<0){ el.innerHTML='<div class="card"><div class="empty">매출판에서 입금예정일을 받지 못했어요 (총괄 계정으로 로그인했는지 확인)</div></div>'; return; }
+  var R=stCalc(), td=today(), sum=function(L,f){ return L.reduce(function(a,x){ return a+(+f(x)||0); },0); };
+  var due=R.gs.filter(function(g){ return g.payDay&&g.payDay<=td; });
+  var tot=sum(R.gs,function(g){ return g.settle; }), paid=sum(R.gs,function(g){ return g.paid; });
+  var miss=R.gs.filter(function(g){ return g.st==='미입금'||g.st==='키워드없음'; }), missAmt=sum(miss,function(g){ return g.unpaid; });
+  var ready=R.gs.filter(function(g){ return g.st==='통장일치'; }), apx=R.gs.filter(function(g){ return g.st==='금액 다름'; });
+  var plan=R.gs.filter(function(g){ return g.st==='예정'; });
+  var dueAmt=sum(due,function(g){ return g.settle; }), rate=dueAmt?Math.round(sum(due,function(g){ return g.paid+(g.bank?g.bank['in']:0); })/dueAmt*1000)/10:0;
+  var h='<div class="grid g4">'+
+    '<div class="kpi"><div class="k"><i class="ti ti-wallet"></i>이달 정산 예정</div><div class="v num">'+salesMan(tot)+'</div><div class="sm">입금예정일 기준 · '+won(R.gs.length)+'묶음</div></div>'+
+    '<div class="kpi"><div class="k"><i class="ti ti-circle-check"></i>입금 확인</div><div class="v num">'+salesMan(paid)+'</div><div class="sm">지급일 지난 정산 '+rate+'% 맞음</div></div>'+
+    '<div class="kpi"><div class="k"><i class="ti ti-alert-triangle"></i>미입금</div><div class="v num"'+(missAmt?' style="color:var(--red)"':'')+'>'+salesMan(missAmt)+'</div><div class="sm">예정일 지났는데 통장에 없음 · '+won(miss.length)+'묶음</div></div>'+
+    '<div class="kpi"><div class="k"><i class="ti ti-calendar-time"></i>앞으로 들어올 돈</div><div class="v num">'+salesMan(sum(plan,function(g){ return g.settle; }))+'</div><div class="sm">'+won(plan.length)+'묶음</div></div></div>';
+  h+='<div class="seg" id="sttab" style="margin:16px 0 12px">'+[['match','입금 대사'],['bank','통장 내역'],['pl','이달 손익']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div>';
+  if(ST.tab==='match'){
+    var L=R.gs.filter(function(g){ return !ST.f||g.st===ST.f; }).filter(function(g){ return ST.f==='확인완료'||g.st!=='확인완료'; });
+    var cnt={}; R.gs.forEach(function(g){ cnt[g.st]=(cnt[g.st]||0)+1; });
+    h+='<div class="card">'+
+      (ready.length?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:12px;border-radius:12px;background:var(--bg)"><span>통장 입금과 금액이 맞는 정산 <b>'+won(ready.length)+'묶음 · '+won(sum(ready,function(g){ return g.unpaid; }))+'원</b></span><button class="btn pri sm" id="stall"><i class="ti ti-checks"></i>모두 입금확인</button></div>':'')+
+      '<div class="seg" id="stf" style="margin-bottom:10px">'+[['','처리할 것'],['통장일치','통장일치'],['금액 다름','금액 다름'],['미입금','미입금'],['예정','예정'],['확인완료','완료']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.f===t[0]?'on':'')+'">'+t[1]+(t[0]&&cnt[t[0]]?' '+cnt[t[0]]:'')+'</button>'; }).join('')+'</div>'+
+      '<p class="sm" style="margin:0 0 8px">총 '+won(L.length)+'개</p>'+
+      (L.length?'<div class="tblwrap pconly"><table class="tbl"><thead><tr><th>입금예정일</th><th>플랫폼</th><th class="r">매출</th><th class="r">정산 예정</th><th>통장 입금</th><th class="r">차액</th><th>상태</th><th></th></tr></thead><tbody>'+
+        L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank, df=b?b['in']-g.unpaid:0; return '<tr><td class="num">'+esc(g.payDay||'—')+'</td><td><b>'+esc(g.pf)+'</b> <span class="sm">'+esc(g.corp)+' · 매출일 '+esc(g.from.slice(5))+(g.to!==g.from?'~'+esc(g.to.slice(5)):'')+'</span></td><td class="r num">'+won(g.amt)+'</td><td class="r num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b></td><td>'+(b?'<span class="num">'+won(b['in'])+'</span> <span class="sm">'+esc(b.date.slice(5))+' · '+esc(b.memo)+'</span>':'')+'</td><td class="r num"'+(df?' style="color:var(--red)"':'')+'>'+(df?won(df):'')+'</td><td>'+stPill(g.st)+'</td><td>'+(b?'<button class="btn sm" data-stok="'+i+'">입금확인</button>':'')+'</td></tr>'; }).join('')+'</tbody></table></div>'+
+        '<div class="moonly mclist">'+L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank; return '<div class="mcrow"><div class="t"><b>'+esc(g.pf)+'</b><span class="num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b>원</span></div><div class="s"><span>'+esc(g.payDay||'예정일 없음')+'</span><span>'+esc(g.corp)+'</span>'+stPill(g.st)+(b?'<span>통장 '+won(b['in'])+' · '+esc(b.date.slice(5))+'</span>':'')+'</div>'+(b?'<button class="btn sm" style="margin-top:8px" data-stok="'+i+'">입금확인</button>':'')+'</div>'; }).join('')+'</div>'
+       :'<div class="empty">'+(ST.f?'해당 정산이 없어요':'처리할 정산이 없어요')+'</div>')+
+      '<p class="sm" style="margin:10px 0 0">정산 예정은 매출판(사방넷 API·스마트스토어 연동)에서 자동으로 와요. 통장 적요가 플랫폼 키워드와 맞고 입금예정일 −1~+4일 안에 금액이 맞으면 「통장일치」, 3% 안이면 「금액 다름」. <a href="#" id="stkw">플랫폼 ↔ 통장 키워드</a></p></div>';
+    if(R.unk.length) h+='<div class="card" style="margin-top:16px"><h2>정산과 안 맞는 플랫폼 입금 <small>총 '+won(R.unk.length)+'건</small></h2><div class="mclist">'+R.unk.slice(0,60).map(function(t){ return '<div class="mcrow"><div class="t"><b>'+esc(t.memo)+'</b><span class="num"><b>'+won(t['in'])+'</b>원</span></div><div class="s"><span>'+esc(t.date)+' '+esc(t.time)+'</span><span>'+esc(t.ent)+' · '+esc(t.acct)+'</span></div></div>'; }).join('')+'</div><p class="sm" style="margin:8px 0 0">여러 날 정산이 합쳐 들어왔거나 입금예정일이 실제와 다른 경우예요.</p></div>';
+  } else if(ST.tab==='bank'){
+    var B=R.bank.slice().sort(function(a,b){ return (b.date+b.time).localeCompare(a.date+a.time); }), ct={};
+    B.forEach(function(t){ ct[t.cat2]=(ct[t.cat2]||0)+(t['in']||0)+(t.out||0); });
+    var inS=sum(B,function(t){ return t['in']; }), outS=sum(B,function(t){ return t.out; }), mx=Math.max.apply(null,[1].concat(Object.keys(ct).map(function(k){ return ct[k]; })));
+    h+='<div class="grid g2"><div class="card"><div class="k sm">입금 합계</div><div class="v num" style="font-size:24px;font-weight:700">'+won(inS)+'원</div><div class="sm">출금 '+won(outS)+'원 · 순현금 '+(inS-outS>=0?'+':'')+won(inS-outS)+'원</div></div>'+
+      '<div class="card"><div class="sm" style="margin-bottom:6px">분류별</div>'+ST_CATS.filter(function(k){ return ct[k]; }).map(function(k){ return '<div style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0"><span style="flex:0 0 6.5em">'+k+'</span><span style="flex:1;height:7px;background:var(--line);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:'+Math.round(ct[k]/mx*100)+'%;background:var(--accent)"></i></span><b class="num" style="flex:0 0 6.5em;text-align:right">'+won(Math.round(ct[k]/1e4))+'만</b></div>'; }).join('')+'</div></div>'+
+      '<div class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">통장 거래 <small>총 '+won(B.length)+'건</small></h2><button class="btn pri sm" id="stup2"><i class="ti ti-upload"></i>은행 엑셀 올리기</button></div>'+
+      (B.length?'<div class="mclist">'+B.slice(0,300).map(function(t){ return '<div class="mcrow"><div class="t"><b>'+esc(t.memo||'(적요 없음)')+'</b><span class="num"><b style="color:'+(t['in']>0?'var(--accent)':'inherit')+'">'+(t['in']>0?'+'+won(t['in']):'-'+won(t.out))+'</b></span></div><div class="s"><span>'+esc(t.date)+' '+esc(t.time)+'</span><span>'+esc(t.ent)+' · '+esc(t.acct)+'</span>'+(t.match?'<span>↳ '+esc(t.match)+'</span>':'')+'<select class="inp" data-stcat="'+esc(t.id)+'" style="width:auto;height:30px;padding:0 6px;font-size:12px">'+ST_CATS.map(function(c){ return '<option'+(c===t.cat2?' selected':'')+'>'+c+'</option>'; }).join('')+'</select></div></div>'; }).join('')+'</div>'+(B.length>300?'<p class="sm">최근 300건만 표시</p>':''):'<div class="empty">이 달 통장 거래가 없어요. 은행에서 거래내역 엑셀을 받아 올려주세요</div>')+'</div>';
+  } else {
+    var C=SALES.cols, iD=C.indexOf('date'), iC=C.indexOf('corp'), iA=C.indexOf('amt'), iS=C.indexOf('settle'), iL=C.indexOf('live'), am=0, se=0;
+    SALES.rows.forEach(function(r){ if(r[iL]||String(r[iD]).slice(0,7)!==ST.ym||(ST.corp!=='전체'&&r[iC]!==ST.corp)) return; am+=+r[iA]||0; se+=+r[iS]||0; });
+    var ci={}, co={}; R.bank.forEach(function(t){ ci[t.cat2]=(ci[t.cat2]||0)+(t['in']||0); co[t.cat2]=(co[t.cat2]||0)+(t.out||0); });   // 방향별로 따로 (환불·법인 간 이체가 부풀지 않게)
+    var net=function(k){ return (co[k]||0)-(ci[k]||0); }, opex=ST_OPEX.reduce(function(a,k){ return a+net(k); },0), pr=se-opex;
+    var row=function(l,v,b){ return '<tr'+(b?' style="font-weight:700;background:var(--bg)"':'')+'><td>'+l+'</td><td class="r num"'+(v<0?' style="color:var(--red)"':'')+'>'+won(Math.round(v))+'</td></tr>'; };
+    h+='<div class="grid g2"><div class="card"><h2>간이 손익 <small>'+esc(ST.ym)+' · 매출일 기준</small></h2><div class="tblwrap"><table class="tbl"><tbody>'+
+      row('매출 (사방넷·스마트스토어·리셀·도소매)',am)+row('수수료',-(am-se))+row('정산 예정 (순매출)',se,1)+
+      ST_OPEX.map(function(k){ return row('&nbsp;&nbsp;'+k,-net(k)); }).join('')+row('간이 영업이익',pr,1)+row('이익률 (%)',am?Math.round(pr/am*1000)/10:0)+'</tbody></table></div></div>'+
+      '<div class="card"><h2>현금흐름 <small>통장 기준</small></h2><div class="tblwrap"><table class="tbl"><tbody>'+
+      row('플랫폼 정산 입금',-net('플랫폼정산'))+row('도소매·기타 입금',-net('도소매입금')-net('기타입금'))+row('운영 지출',-opex)+row('세금',-net('세금'))+row('금융비용·내부이체',-net('금융비용')-net('내부이체'))+
+      row('순현금흐름',sum(R.bank,function(t){ return t['in']; })-sum(R.bank,function(t){ return t.out; }),1)+'</tbody></table></div><p class="sm" style="margin:8px 0 0">세무 결산용 재무제표가 아니에요. 손익의 매출은 매출판(도소매 포함) 기준이고, 통장 수금은 현금흐름에만 넣어요. 지출은 통장 분류 기준이라 분류를 고치면 바로 반영돼요. 법인 간 이체는 「내부이체」로 바꿔주세요.</p></div></div>';
+  }
+  el.innerHTML=h;
+  el.querySelectorAll('#sttab button').forEach(function(b){ b.onclick=function(){ ST.tab=b.dataset.v; stDraw(); }; });
+  el.querySelectorAll('#stf button').forEach(function(b){ b.onclick=function(){ ST.f=b.dataset.v; stDraw(); }; });
+  el.querySelectorAll('[data-stok]').forEach(function(b){ b.onclick=function(){ var g=R.gs[+b.dataset.stok];
+    if(g.st==='금액 다름'&&b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='차액 있음 · 한 번 더'; return; } stConfirm([g],b); }; });
+  if($('stall')) $('stall').onclick=function(){ stConfirm(ready,this); };
+  if($('stkw')) $('stkw').onclick=function(e){ e.preventDefault(); stKwEdit(); };
+  if($('stup2')) $('stup2').onclick=stUpload;
+  el.querySelectorAll('[data-stcat]').forEach(function(s){ s.onchange=function(){ var id=s.dataset.stcat, v=s.value; api('bank_set',{items:[{id:id,cat:v}]}).then(function(){ (ST.bank||[]).forEach(function(t){ if(t.id===id) t.cat=v; }); toast('분류 저장'); }).catch(fail); }; });
+}
+function stKwEdit(){
+  drawer('플랫폼 ↔ 통장 키워드','<p class="sm" style="margin:0 0 10px">한 줄에 하나 · <b>플랫폼 이름에 들어간 말 =&gt; 통장 적요에 찍히는 말</b> (여러 개는 | 로)</p><textarea class="inp" id="stkwt" style="min-height:300px;font-size:14px">'+esc(stKw().map(function(x){ return x[0]+' => '+x[1]; }).join('\n'))+'</textarea>','<button class="btn" id="stkwr">기본값</button><button class="btn pri" id="stkws">저장</button>');
+  $('stkwr').onclick=function(){ $('stkwt').value=ST_KW_DEF.map(function(x){ return x[0]+' => '+x[1]; }).join('\n'); };
+  $('stkws').onclick=function(){
+    var L=$('stkwt').value.split('\n').map(function(l){ var p=l.split('=>'); return [String(p[0]||'').trim(), String(p[1]||'').trim()]; }).filter(function(x){ return x[0]; });
+    var bad=L.filter(function(x){ return !stRx(x[0])||(x[1]&&!stRx(x[1])); }); if(bad.length) return toast('형식이 잘못된 줄: '+bad[0][0],true);
+    api('config_set',{key:'settle_kw',value:JSON.stringify(L)}).then(function(j){ if(j.config) S.config=j.config; persist(); closeDrawer(); toast('키워드 저장'); stDraw(); }).catch(fail);
+  };
+}
+var ST_BH = {date:['거래일시','거래일자','거래일','일자','날짜'],time:['거래시간','시간','거래시각'],'in':['입금','입금액','맡기신금액','입금금액','입금(원)','받은금액'],out:['출금','출금액','찾으신금액','출금금액','출금(원)','지급액','보낸금액'],memo:['적요','거래구분'],memo2:['기재내용','거래내용','내용','통장표시내용','거래기록사항','메모'],memo3:['받는분/보내는분','의뢰인/수취인','입금자명','상대계좌예금주명','보낸분/받는분'],bal:['잔액','거래후잔액','거래후 잔액','잔고']};
+function stHash(s){ var h=5381,h2=52711; for(var i=0;i<s.length;i++){ var c=s.charCodeAt(i); h=(h*33)^c; h2=(h2*31)^c; } return (h>>>0).toString(36)+(h2>>>0).toString(36); }
+function stParse(X, buf){
+  var wb=X.read(new Uint8Array(buf),{type:'array',cellDates:true}), best=null, hi, M, score=-1;
+  var nm=function(x){ return String(x==null?'':x).replace(/[\s()\[\]_]/g,'').toLowerCase(); };
+  wb.SheetNames.forEach(function(n){
+    var a=X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:''});
+    a.slice(0,25).forEach(function(row,i){
+      var H=row.map(nm), used={}, cols={};
+      // 정확한 제목을 먼저 배정해 입금자명·입출금 후 잔액을 금액으로 오인하지 않게 한다.
+      [true,false].forEach(function(exact){
+        Object.keys(ST_BH).forEach(function(k){
+          if(cols[k]!=null) return;
+          ST_BH[k].some(function(c){
+            var j=H.findIndex(function(h,x){
+              if(!h||used[x]) return false;
+              if(exact) return h===nm(c);
+              if(k==='in'||k==='out') return h.indexOf(nm(c))===0&&!/잔액|입금자|출금자|계좌|구분|내용|입출금/.test(h);
+              return h.indexOf(nm(c))>=0;
+            });
+            if(j<0) return false;
+            cols[k]=j; used[j]=1; return true;
+          });
+        });
+      });
+      if(cols.date==null||(cols['in']==null&&cols.out==null)) return;
+      var sc=Object.keys(cols).length;
+      if(sc>score||(sc===score&&a.length>best.length)){ best=a; hi=i; M=cols; score=sc; }
+    });
+  });
+  if(!best) throw {message:'거래일·입금·출금 열을 찾지 못했어요. 은행에서 받은 거래내역 엑셀인지 확인하세요'};
+  var pad=function(n){ return ('0'+n).slice(-2); }, ymd=function(v){ if(v instanceof Date){ var d=v; return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); } var m=String(v||'').match(/(\d{4})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})/)||String(v||'').match(/^(\d{4})(\d{2})(\d{2})/); return m?m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]):''; };
+  var hm=function(v){ if(v instanceof Date) return pad(v.getHours())+':'+pad(v.getMinutes()); var m=String(v||'').match(/(\d{1,2}):(\d{2})/); return m?pad(+m[1])+':'+m[2]:''; };
+  var num=function(v){ if(typeof v==='number') return Math.abs(v); return Math.abs(parseFloat(String(v||'').replace(/[^0-9.\-]/g,''))||0); };
+  return best.slice(hi+1).map(function(r){ var g=function(k){ return M[k]==null?'':r[M[k]]; }, d=ymd(g('date')); if(!d) return null;
+    var t={date:d,time:hm(g('time'))||hm(g('date')),'in':num(g('in')),out:num(g('out')),bal:(function(v){ if(typeof v==='number') return v; var x=String(v||'').trim(), n=parseFloat(x.replace(/[^0-9.]/g,''))||0; return /^-|^\(.*\)$|-$/.test(x)?-n:n; })(g('bal')),memo:[g('memo'),g('memo2'),g('memo3')].map(function(x){ return String(x||'').trim(); }).filter(Boolean).join(' ')};
+    return t['in']||t.out?t:null; }).filter(Boolean);
+}
+function stUpload(){
+  if(!isOwner()) return;
+  drawer('은행 거래내역 올리기','<p class="sm" style="margin:0 0 12px">인터넷뱅킹에서 받은 거래내역 엑셀(.xls·.xlsx·.csv). 같은 거래는 다시 올려도 한 번만 저장돼요.</p>'+
+    '<label class="fld"><span>법인</span><select class="inp" id="stent"><option>셀렉트인</option><option>겐더샵</option></select></label>'+
+    '<label class="fld"><span>통장 이름</span><input class="inp" id="stacct" placeholder="예) 우리은행 셀렉트인"></label>'+
+    '<label class="fld"><span>파일</span><input class="inp" type="file" id="stfile" accept=".xls,.xlsx,.csv"></label><div id="stprev" class="sm"></div>',
+    '<button class="btn pri" id="stsend" disabled>저장</button>');
+  var rows=null, readId=0;
+  $('stfile').onchange=function(){ var f=this.files[0], id=++readId; rows=null; $('stsend').disabled=true; if(!f) return; $('stprev').textContent='읽는 중…';
+    if(!$('stacct').value) $('stacct').value=f.name.replace(/\.[^.]+$/,'').slice(0,30);
+    if(/겐더/.test(f.name)) $('stent').value='겐더샵';
+    Promise.all([xlLib(), f.arrayBuffer()]).then(function(a){ if(id!==readId) return;
+      rows=stParse(a[0],a[1]);
+      if(rows.length>5000) throw {message:'한 번에 5,000건까지 올릴 수 있어요'};
+      var i=rows.reduce(function(s,t){ return s+t['in']; },0), o=rows.reduce(function(s,t){ return s+t.out; },0), ds=rows.map(function(t){ return t.date; }).sort();
+      $('stprev').innerHTML=rows.length?'<b>'+won(rows.length)+'건</b> · '+esc(ds[0])+' ~ '+esc(ds[ds.length-1])+'<br>입금 '+won(i)+'원 · 출금 '+won(o)+'원':'읽을 거래가 없어요';
+      $('stsend').disabled=!rows.length; }).catch(function(e){ if(id!==readId) return; rows=null; $('stprev').textContent=(e&&e.message)||'파일을 읽지 못했어요'; });
+  };
+  $('stsend').onclick=function(){ var b=this, ent=$('stent').value, acct=$('stacct').value.trim()||'통장'; if(!rows) return; b.disabled=true;
+    var send=rows.map(function(t){ return Object.assign({},t,{ent:ent,acct:acct,id:stHash([acct,t.date,t.time,t['in'],t.out,t.bal,t.memo].join('|'))}); });
+    var go=function(i,add,dup){ if(i>=send.length){ closeDrawer(); toast('통장 '+won(add)+'건 저장'+(dup?' · 이미 있던 '+won(dup)+'건 건너뜀':'')); return stBankLoad(true).then(stDraw); }
+      return api('bank_put',{rows:send.slice(i,i+1500)}).then(function(j){ return go(i+1500,add+(j.added||0),dup+(j.dup||0)); }); };
+    go(0,0,0).catch(function(e){ fail(e); b.disabled=false; });
+  };
+}
+function stLoad(){
+  var el=$('stbox'); if(!el) return;
+  el.style.opacity=.5;
+  Promise.all([salesLoad(), stBankLoad()]).then(function(){ el.style.opacity=1; var sel=$('stym'); if(sel) sel.innerHTML=stMonthOptions(); stDraw(); }).catch(function(e){ el.style.opacity=1; var m=String(e&&e.message||'');
+    el.innerHTML='<div class="card"><div class="empty" style="overflow-wrap:anywhere">'+(m==='unknown_action'?'정산·입금 서버 기능이 곧 켜져요 (서버 새 버전 배포 대기 중)':'불러오지 못했어요 · '+esc(m))+'</div></div>'; });
+}
+VIEWS.settle = {
+  html: function(){
+    if(!isOwner()) return '<div class="card"><div class="empty">정산·입금은 총괄만 볼 수 있어요</div></div>';
+    if(!ST.ym) ST.ym=today().slice(0,7);
+    return '<div class="ph"><div><h1>정산 · 입금</h1><p>사방넷·스마트스토어 정산 예정을 통장 입금과 자동으로 맞춰요 · 셀렉트인 · 겐더샵 전 채널</p></div><div class="acts">'+
+      '<select class="inp" id="stym" style="width:auto">'+stMonthOptions()+'</select>'+
+      '<button class="btn" id="stup"><i class="ti ti-upload"></i><span>은행 엑셀</span></button><button class="btn" data-xl="1"><i class="ti ti-file-spreadsheet"></i><span>엑셀</span></button></div></div>'+
+      '<div class="sfilt" style="margin-bottom:14px"><div class="seg" id="stc">'+['전체','셀렉트인','겐더샵'].map(function(c){ return '<button data-v="'+c+'" class="'+(ST.corp===c?'on':'')+'">'+c+'</button>'; }).join('')+'</div></div>'+
+      '<div id="stbox"><div class="card"><div class="empty">정산 자료 불러오는 중…</div></div></div>';
+  },
+  bind: function(){
+    if(!isOwner()) return;
+    $('stym').onchange=function(){ ST.ym=this.value; stLoad(); };
+    $('stup').onclick=stUpload;
+    document.querySelectorAll('#stc button').forEach(function(b){ b.onclick=function(){ ST.corp=b.dataset.v; document.querySelectorAll('#stc button').forEach(function(x){ x.classList.toggle('on',x===b); }); stDraw(); }; });
+    XL_CUR=function(){ if(!SALES||!ST.bank) return null; var R=stCalc(); return {file:'정산입금_'+ST.ym, sheets:[
+      {name:'입금대사', head:['입금예정일','법인','플랫폼','매출','정산예정','입금확인액','미확인액','통장입금','통장입금일','적요','상태'], rows:R.gs.map(function(g){ return [g.payDay,g.corp,g.pf,g.amt,g.settle,g.paid,g.unpaid,g.bank?g.bank['in']:'',g.bank?g.bank.date:'',g.bank?g.bank.memo:'',g.st]; })},
+      {name:'통장내역', head:['일자','시간','법인','통장','적요','입금','출금','잔액','분류','매칭'], rows:R.bank.map(function(t){ return [t.date,t.time,t.ent,t.acct,t.memo,t['in'],t.out,t.bal,t.cat2,t.match]; })}]}; };
+    stLoad();
+  }
+};
 VIEWS.archive = {
   html: function(){ return '<div class="ph"><div><h1>보관함</h1><p>OPS로 옮긴 예전 프로그램·시트·자동화를 지우지 않고 보관·관리해요</p></div><div class="acts"><button class="btn" data-xl="1"><i class="ti ti-file-spreadsheet"></i><span>엑셀</span></button></div></div><div id="arbox"><div class="card"><div class="empty">불러오는 중…</div></div></div>'; },
   bind: function(){ if(!isOwner()){ $('arbox').innerHTML='<div class="card"><div class="empty">보관함·스마트스토어 연결은 총괄만 볼 수 있어요</div></div>'; return; } if(AR.d) arDraw(); arLoad(); }

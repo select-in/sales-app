@@ -38,6 +38,7 @@ var HUB_TABS = {
   인스타템플릿: ['이름', '내용', '수정일', '수정자']
 };
 HUB_TABS['상품삭제보관'] = HUB_TABS['상품'].concat(['삭제일시', '삭제자']);
+HUB_TABS['통장내역'] = ['ID', '법인', '통장', '일자', '시간', '입금', '출금', '잔액', '적요', '분류', '매칭', '등록', '등록자'];   // 정산·입금 대사용 (총괄 전용)
 var HUB_P_FIELDS = ['id', 'sku', 'barcode', 'name', 'brand', 'option', 'corp', 'type', 'cost', 'price', 'stock', 'safety', 'loc', 'memo', 'updatedAt', 'updatedBy', 'sbnPrd', 'sbnSku', 'img', 'sbnStatus', 'cat', 'regStatus', 'reg', 'barPending', 'stocMng', 'vstock', 'owner', 'link', 'setDiv'];
 var HUB_TOKEN_DAYS = 90;
 var HUB_DEFAULT_PIN = '1234';   // 새 직원·초기화 PIN
@@ -133,6 +134,14 @@ function doPost(e) {
         return hubOut_({ ok: true, date: req.date, rows: hubNvRunDay_(String(req.date || ''), true) });
       case 'nv_sync': if (!owner) return hubOut_({ error: '총괄만 할 수 있어요' });
         return hubOut_((function () { hubNvSync(); return { ok: true, status: hubNvStatus_() }; })());
+      case 'bank_list': if (!owner) return hubOut_({ error: '총괄만 볼 수 있어요' });   // 정산·입금: 통장 거래내역 (OPS DB 「통장내역」)
+        return hubOut_(hubBankList_(req.from, req.to));
+      case 'bank_put': if (!owner) return hubOut_({ error: '총괄만 할 수 있어요' });   // 은행 엑셀에서 읽은 거래 추가 (ID 중복은 건너뜀)
+        return hubOut_(hubLocked_(function () { return hubBankPut_(req.rows || [], me); }));
+      case 'bank_set': if (!owner) return hubOut_({ error: '총괄만 할 수 있어요' });   // 거래 분류·매칭 메모 수정
+        return hubOut_(hubLocked_(function () { return hubBankSet_(req.items || []); }));
+      case 'settle_paid': if (!owner) return hubOut_({ error: '총괄만 할 수 있어요' });   // 통장 입금과 맞춘 정산 묶음 → 매출판 「입금확인(Y)」 Y
+        return hubOut_(hubLocked_(function () { return hubSettlePaid_(req.items || [], me); }));
       case 'month_close': if (!admin) return hubOut_({ error: '관리자만 볼 수 있습니다' });   // 월 마감 미리보기 (읽기 전용)
         return hubOut_(hubMonthClosePreview_(req.ym));
       case 'mc_tpl_put': if (!admin) return hubOut_({ error: '관리자만 저장할 수 있습니다' });   // 월마감 대시보드 템플릿(xlsx→구글시트)
@@ -254,7 +263,7 @@ function hubSheetOpen_(name) {
     sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#e8f5ef');
     sh.setFrozenRows(1);
     if (name === '직원') sh.getRange('C:C').setFontColor('#999999');
-  } else if (sh.getLastColumn() < HUB_TABS[name].length) {
+  } else if (name !== '통장내역' && sh.getLastColumn() < HUB_TABS[name].length) {
     var hd = HUB_TABS[name];
     if (sh.getMaxColumns() < hd.length) sh.insertColumnsAfter(sh.getMaxColumns(), hd.length - sh.getMaxColumns());
     sh.getRange(1, 1, 1, hd.length).setValues([hd]).setFontWeight('bold').setBackground('#e8f5ef');
@@ -3071,4 +3080,121 @@ function hubIgReply(tok, choice, memo) {
     hubIgDmSave_({ handle: d.h, status: c, product: d.p || undefined, note: note ? (note + (prevNote ? ' / ' + prevNote : '')).slice(0, 400) : undefined, logText: '셀러 회신: ' + c + (note ? ' · ' + note : '') }, { name: '셀러' });
     return true;
   });
+}
+
+
+/* ===================== 정산 · 입금 대사 (총괄 전용) =====================
+ * 정산 예정: 매출판 「일별입력」의 정산예정액·입금예정일·입금확인(Y) (사방넷 API·스마트스토어 연동 그대로)
+ * 통장: OPS DB 「통장내역」 탭 — 화면에서 은행 엑셀을 읽어 보냄 (ID = 통장|일시|금액|잔액|적요 해시, 중복 저장 안 함)
+ * 화면에서 통장 입금과 맞춘 묶음(입금예정일 × 법인 × 플랫폼)을 확인하면 그 행들의 입금확인(Y)에 Y를 씀. 다른 열은 건드리지 않음 */
+function hubBankCols_(sh) {
+  var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0], I = Object.create(null);
+  head.forEach(function (c, j) {
+    var k = String(c).trim();
+    if (HUB_TABS['통장내역'].indexOf(k) < 0) return;
+    if (k in I) throw new Error('통장내역 중복 열: ' + k);
+    I[k] = j;
+  });
+  HUB_TABS['통장내역'].forEach(function (k) { if (!(k in I)) throw new Error('통장내역 누락 열: ' + k); });
+  return I;
+}
+function hubBankList_(from, to) {
+  var sh = hubSheet_('통장내역'), n = sh.getLastRow(), tz = 'Asia/Seoul';
+  var out = { cols: ['id', 'ent', 'acct', 'date', 'time', 'in', 'out', 'bal', 'memo', 'cat', 'match'], rows: [] };
+  if (n < 2) return out;
+  var I = hubBankCols_(sh), v = sh.getRange(2, 1, n - 1, sh.getLastColumn()).getValues();
+  var g = function (r, k) { return I[k] == null ? '' : r[I[k]]; };
+  v.forEach(function (r) {
+    var d = hubSalesYmd_(g(r, '일자'), tz); if (!d) return;
+    if (from && d < from) return; if (to && d > to) return;
+    var t = g(r, '시간'); t = t instanceof Date ? Utilities.formatDate(t, tz, 'HH:mm') : String(t || '');
+    out.rows.push([String(g(r, 'ID')), String(g(r, '법인')), String(g(r, '통장')), d, t, hubNum_(g(r, '입금')), hubNum_(g(r, '출금')), hubNum_(g(r, '잔액')), String(g(r, '적요')), String(g(r, '분류')), String(g(r, '매칭'))]);
+  });
+  return out;
+}
+function hubBankText_(v) {
+  return typeof v === 'string' && v.charAt(0) === '=' ? "'" + v : v;
+}
+function hubBankPut_(rows, me) {
+  if (!Array.isArray(rows) || !rows.length) return { error: '저장할 거래가 없어요' };
+  if (rows.length > 5000) return { error: '한 번에 5,000건까지 올릴 수 있어요' };
+  var sh = hubSheet_('통장내역'), n = sh.getLastRow(), I = hubBankCols_(sh), have = Object.create(null);
+  if (n >= 2 && I['ID'] != null) sh.getRange(2, I['ID'] + 1, n - 1, 1).getValues().forEach(function (r) { have[String(r[0])] = 1; });
+  var width = sh.getLastColumn(), add = [], dup = 0, bad = 0, now = hubNow_();
+  rows.forEach(function (x) {
+    x = x || {};
+    var id = String(x.id || '').trim(), d = hubSalesYmd_(x.date, 'Asia/Seoul');
+    if (!id || !d || id.length > 80) { bad++; return; }
+    if (have[id]) { dup++; return; }
+    have[id] = 1;
+    var o = { ID: id, 법인: x.ent === '겐더샵' ? '겐더샵' : '셀렉트인', 통장: String(x.acct || '').slice(0, 40), 일자: d, 시간: "'" + String(x.time || '').slice(0, 5),
+      입금: Math.max(0, hubNum_(x['in'])), 출금: Math.max(0, hubNum_(x.out)), 잔액: hubNum_(x.bal), 적요: String(x.memo || '').slice(0, 200), 분류: String(x.cat || '').slice(0, 20), 매칭: '', 등록: now, 등록자: me.name };
+    var row = Array(width).fill('');
+    HUB_TABS['통장내역'].forEach(function (k) { row[I[k]] = hubBankText_(o[k]); });
+    add.push(row);
+  });
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, width).setValues(add);
+  return { ok: true, added: add.length, dup: dup, bad: bad };
+}
+function hubBankSet_(items) {
+  var sh = hubSheet_('통장내역'), n = sh.getLastRow(); if (n < 2) return { ok: true, n: 0 };
+  var I = hubBankCols_(sh), ids = sh.getRange(2, I['ID'] + 1, n - 1, 1).getValues().map(function (r) { return String(r[0]); }), done = 0;
+  (items || []).slice(0, 2000).forEach(function (x) {
+    var i = ids.indexOf(String(x && x.id || '')); if (i < 0) return;
+    if (x.cat != null && I['분류'] != null) sh.getRange(i + 2, I['분류'] + 1).setValue(hubBankText_(String(x.cat).slice(0, 20)));
+    if (x.match != null && I['매칭'] != null) sh.getRange(i + 2, I['매칭'] + 1).setValue(hubBankText_(String(x.match).slice(0, 120)));
+    done++;
+  });
+  return { ok: true, n: done };
+}
+function hubSettlePaid_(items, me) {
+  if (!Array.isArray(items) || !items.length) return { error: '처리할 정산이 없어요' };
+  var tz = 'Asia/Seoul', sh = SpreadsheetApp.openById(HUB_SALES_ID).getSheetByName('일별입력');
+  if (!sh) return { error: "매출판에 '일별입력' 탭이 없어요" };
+  var v = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), sh.getLastColumn()).getValues(), h = -1;
+  for (var i = 0; i < Math.min(10, v.length); i++) if (String(v[i][0]).trim() === '날짜') { h = i; break; }
+  if (h < 0) return { error: "일별입력 탭에서 '날짜' 머리글을 찾지 못했어요" };
+  var I = {}; v[h].forEach(function (c, j) { var k = String(c).trim(); if (k && !(k in I)) I[k] = j; });
+  if (['법인', '채널그룹', '주문건수', '매출액', '입금예정일', '입금확인(Y)'].some(function (name) {
+    return v[h].filter(function (c) { return String(c).trim() === name; }).length !== 1;
+  })) return { error: '일별입력 필수 열이 없거나 중복돼요. 머리글을 확인하세요' };
+  var col = function (r, k) { return I[k] == null ? '' : r[I[k]]; };
+  var want = {}; items.forEach(function (x) { if (x && x.payDay && x.pf) want[JSON.stringify([x.payDay, x.corp, x.pf])] = x; });
+  var pc = I['입금확인(Y)'], cells = [], hit = {}, n = 0;   // 바뀌는 칸만 씀 (같은 열의 다른 값·수식은 그대로)
+  var formulas = sh.getRange(1, pc + 1, v.length, 1).getFormulas();
+  for (var k = h + 1; k < v.length; k++) {
+    var r = v[k], d = hubSalesYmd_(col(r, '날짜'), tz); if (!d) continue;
+    var corp = String(col(r, '법인')).trim(); if (corp === '제외') continue;
+    if (String(col(r, '채널')).trim() === '사방넷' && hubSbnSkip_(col(r, '쇼핑몰ID'))) continue;
+    var grp = String(col(r, '채널그룹')).trim() || '기타', pf = String(col(r, '플랫폼(자동)') || col(r, '쇼핑몰') || col(r, '채널')).trim() || grp;
+    var key = JSON.stringify([hubSalesYmd_(col(r, '입금예정일'), tz), corp || '확인필요', pf]);
+    if (!want[key] || String(r[pc]).trim().toUpperCase() === 'Y') continue;
+    if (formulas[k][0]) return { error: '입금확인(Y) ' + (k + 1) + '행에 수식이 있어 처리를 중단했어요' };
+    cells.push(sh.getRange(k + 1, pc + 1).getA1Notation()); hit[key] = (hit[key] || 0) + 1; n++;
+  }
+  var marks = [], pending = new Set();
+  Object.keys(hit).forEach(function (key) {
+    var x = want[key];
+    (x.bank || []).forEach(function (id) {
+      pending.add(String(id));
+      marks.push({ id: id, match: x.pf + ' ' + x.payDay + ' 정산 (' + me.name + ' ' + hubNow_() + ')' });
+    });
+  });
+  // 다른 화면에서 이미 확인한 입금을 재사용하지 않도록 쓰기 전에 잠금 안에서 재검사
+  if (marks.length) {
+    var bank = hubSheet_('통장내역'), B = hubBankCols_(bank);
+    if (marks.length > 2000 || pending.size !== marks.length) return { error: '거래가 중복되거나 2,000건을 넘었어요' };
+    var data = bank.getDataRange().getValues(), seen = new Set();
+    for (var m = 1; m < data.length; m++) {
+      var id = String(data[m][B.ID]);
+      if (seen.has(id)) return { error: '통장에 같은 거래 ID가 여러 개 있어요' };
+      if (!pending.has(id)) continue;
+      seen.add(id);
+      if (!data[m][B['매칭']]) pending.delete(id);
+    }
+    if (pending.size) return { error: '통장 거래가 없거나 이미 확인됐어요. 새로고침하세요' };
+  }
+  for (var c = 0; c < cells.length; c += 400) sh.getRangeList(cells.slice(c, c + 400)).setValue('Y');
+  if (marks.length) hubBankSet_(marks);
+  return { ok: true, rows: n, groups: Object.keys(hit).length };
 }
