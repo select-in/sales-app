@@ -1386,7 +1386,8 @@ function stCat(t){
 }
 function stYms(){
   var m={}, td=today().slice(0,7); m[td]=1;
-  if(SALES&&SALES.cols){ var i=SALES.cols.indexOf('payDay'); SALES.rows.forEach(function(r){ if(r[i]) m[String(r[i]).slice(0,7)]=1; }); }
+  if(SALES&&SALES.cols){ var i=SALES.cols.indexOf('payDay'), j=SALES.cols.indexOf('date'); SALES.rows.forEach(function(r){ if(r[i]) m[String(r[i]).slice(0,7)]=1; if(r[j]) m[String(r[j]).slice(0,7)]=1; }); }
+  (ST.bank||[]).forEach(function(t){ if(t.date) m[String(t.date).slice(0,7)]=1; });
   return Object.keys(m).sort().reverse().slice(0,18);
 }
 function stMonthOptions(){ return stYms().map(function(m){ return '<option value="'+esc(m)+'"'+(m===ST.ym?' selected':'')+'>'+esc(m.slice(0,4))+'년 '+(+m.slice(5))+'월</option>'; }).join(''); }
@@ -1484,14 +1485,14 @@ function stDraw(){
   } else {
     var C=SALES.cols, iD=C.indexOf('date'), iC=C.indexOf('corp'), iA=C.indexOf('amt'), iS=C.indexOf('settle'), iL=C.indexOf('live'), am=0, se=0;
     SALES.rows.forEach(function(r){ if(r[iL]||String(r[iD]).slice(0,7)!==ST.ym||(ST.corp!=='전체'&&r[iC]!==ST.corp)) return; am+=+r[iA]||0; se+=+r[iS]||0; });
-    var cc={}; R.bank.forEach(function(t){ cc[t.cat2]=(cc[t.cat2]||0)+(t['in']||0)+(t.out||0); });
-    var opex=ST_OPEX.reduce(function(a,k){ return a+(cc[k]||0); },0), pr=se-opex;
+    var ci={}, co={}; R.bank.forEach(function(t){ ci[t.cat2]=(ci[t.cat2]||0)+(t['in']||0); co[t.cat2]=(co[t.cat2]||0)+(t.out||0); });   // 방향별로 따로 (환불·법인 간 이체가 부풀지 않게)
+    var net=function(k){ return (co[k]||0)-(ci[k]||0); }, opex=ST_OPEX.reduce(function(a,k){ return a+net(k); },0), pr=se-opex;
     var row=function(l,v,b){ return '<tr'+(b?' style="font-weight:700;background:var(--bg)"':'')+'><td>'+l+'</td><td class="r num"'+(v<0?' style="color:var(--red)"':'')+'>'+won(Math.round(v))+'</td></tr>'; };
     h+='<div class="grid g2"><div class="card"><h2>간이 손익 <small>'+esc(ST.ym)+' · 매출일 기준</small></h2><div class="tblwrap"><table class="tbl"><tbody>'+
       row('매출 (사방넷·스마트스토어·리셀·도소매)',am)+row('수수료',-(am-se))+row('정산 예정 (순매출)',se,1)+
-      ST_OPEX.map(function(k){ return row('&nbsp;&nbsp;'+k,-(cc[k]||0)); }).join('')+row('간이 영업이익',pr,1)+row('이익률 (%)',am?Math.round(pr/am*1000)/10:0)+'</tbody></table></div></div>'+
+      ST_OPEX.map(function(k){ return row('&nbsp;&nbsp;'+k,-net(k)); }).join('')+row('간이 영업이익',pr,1)+row('이익률 (%)',am?Math.round(pr/am*1000)/10:0)+'</tbody></table></div></div>'+
       '<div class="card"><h2>현금흐름 <small>통장 기준</small></h2><div class="tblwrap"><table class="tbl"><tbody>'+
-      row('플랫폼 정산 입금',cc['플랫폼정산']||0)+row('도소매·기타 입금',(cc['도소매입금']||0)+(cc['기타입금']||0))+row('운영 지출',-opex)+row('세금',-(cc['세금']||0))+row('금융비용·내부이체',-((cc['금융비용']||0)+(cc['내부이체']||0)))+
+      row('플랫폼 정산 입금',-net('플랫폼정산'))+row('도소매·기타 입금',-net('도소매입금')-net('기타입금'))+row('운영 지출',-opex)+row('세금',-net('세금'))+row('금융비용·내부이체',-net('금융비용')-net('내부이체'))+
       row('순현금흐름',sum(R.bank,function(t){ return t['in']; })-sum(R.bank,function(t){ return t.out; }),1)+'</tbody></table></div><p class="sm" style="margin:8px 0 0">세무 결산용 재무제표가 아니에요. 손익의 매출은 매출판(도소매 포함) 기준이고, 통장 수금은 현금흐름에만 넣어요. 지출은 통장 분류 기준이라 분류를 고치면 바로 반영돼요. 법인 간 이체는 「내부이체」로 바꿔주세요.</p></div></div>';
   }
   el.innerHTML=h;
