@@ -1503,7 +1503,7 @@ function stKwEdit(){
     api('config_set',{key:'settle_kw',value:JSON.stringify(L)}).then(function(j){ if(j.config) S.config=j.config; persist(); closeDrawer(); toast('키워드 저장'); stDraw(); }).catch(fail);
   };
 }
-var ST_BH = {date:['거래일시','거래일자','거래일','일자','날짜'],time:['거래시간','시간','거래시각'],'in':['입금','입금액','맡기신금액','입금금액','입금(원)','받은금액'],out:['출금','출금액','찾으신금액','출금금액','출금(원)','지급액','보낸금액'],memo:['적요','거래구분','내용','거래내용'],memo2:['기재내용','받는분/보내는분','의뢰인/수취인','입금자명','통장표시내용','상대계좌예금주명','거래기록사항','메모','보낸분/받는분'],bal:['잔액','거래후잔액','거래후 잔액','잔고']};
+var ST_BH = {date:['거래일시','거래일자','거래일','일자','날짜'],time:['거래시간','시간','거래시각'],'in':['입금','입금액','맡기신금액','입금금액','입금(원)','받은금액'],out:['출금','출금액','찾으신금액','출금금액','출금(원)','지급액','보낸금액'],memo:['적요','거래구분'],memo2:['기재내용','거래내용','내용','통장표시내용','거래기록사항','메모'],memo3:['받는분/보내는분','의뢰인/수취인','입금자명','상대계좌예금주명','보낸분/받는분'],bal:['잔액','거래후잔액','거래후 잔액','잔고']};
 function stHash(s){ var h=5381,h2=52711; for(var i=0;i<s.length;i++){ var c=s.charCodeAt(i); h=(h*33)^c; h2=(h2*31)^c; } return (h>>>0).toString(36)+(h2>>>0).toString(36); }
 function stParse(X, buf){
   var wb=X.read(new Uint8Array(buf),{type:'array',cellDates:true}), best=null;
@@ -1518,7 +1518,7 @@ function stParse(X, buf){
   var hm=function(v){ if(v instanceof Date) return pad(v.getHours())+':'+pad(v.getMinutes()); var m=String(v||'').match(/(\d{1,2}):(\d{2})/); return m?pad(+m[1])+':'+m[2]:''; };
   var num=function(v){ if(typeof v==='number') return Math.abs(v); return Math.abs(parseFloat(String(v||'').replace(/[^0-9.\-]/g,''))||0); };
   return best.slice(hi+1).map(function(r){ var g=function(k){ return M[k]==null?'':r[M[k]]; }, d=ymd(g('date')); if(!d) return null;
-    var t={date:d,time:hm(g('time'))||hm(g('date')),'in':num(g('in')),out:num(g('out')),bal:num(g('bal')),memo:[g('memo'),g('memo2')].map(function(x){ return String(x||'').trim(); }).filter(Boolean).join(' ')};
+    var t={date:d,time:hm(g('time'))||hm(g('date')),'in':num(g('in')),out:num(g('out')),bal:num(g('bal')),memo:[g('memo'),g('memo2'),g('memo3')].map(function(x){ return String(x||'').trim(); }).filter(Boolean).join(' ')};
     return t['in']||t.out?t:null; }).filter(Boolean);
 }
 function stUpload(){
@@ -1546,7 +1546,7 @@ function stUpload(){
 function stLoad(){
   var el=$('stbox'); if(!el) return;
   el.style.opacity=.5;
-  Promise.all([salesLoad(), stBankLoad()]).then(function(){ el.style.opacity=1; stDraw(); }).catch(function(e){ el.style.opacity=1; var m=String(e&&e.message||'');
+  Promise.all([salesLoad(), stBankLoad()]).then(function(){ el.style.opacity=1; var sel=$('stym'); if(sel) sel.innerHTML=stYms().map(function(m){ return '<option value="'+m+'"'+(m===ST.ym?' selected':'')+'>'+m.slice(0,4)+'년 '+(+m.slice(5))+'월</option>'; }).join(''); stDraw(); }).catch(function(e){ el.style.opacity=1; var m=String(e&&e.message||'');
     el.innerHTML='<div class="card"><div class="empty" style="overflow-wrap:anywhere">'+(m==='unknown_action'?'정산·입금 서버 기능이 곧 켜져요 (서버 새 버전 배포 대기 중)':'불러오지 못했어요 · '+esc(m))+'</div></div>'; });
 }
 VIEWS.settle = {

@@ -3111,7 +3111,8 @@ function hubBankPut_(rows, me) {
   if (rows.length > 5000) return { error: '한 번에 5,000건까지 올릴 수 있어요' };
   var sh = hubSheet_('통장내역'), n = sh.getLastRow(), I = hubBankCols_(sh), have = {};
   if (n >= 2 && I['ID'] != null) sh.getRange(2, I['ID'] + 1, n - 1, 1).getValues().forEach(function (r) { have[String(r[0])] = 1; });
-  var head = HUB_TABS['통장내역'], add = [], dup = 0, bad = 0, now = hubNow_();
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (c) { return String(c).trim(); });   // 실제 머리글 순서대로 씀 (열을 옮기거나 추가해도 안전)
+  var add = [], dup = 0, bad = 0, now = hubNow_();
   rows.forEach(function (x) {
     x = x || {};
     var id = String(x.id || '').trim(), d = hubSalesYmd_(x.date, 'Asia/Seoul');
