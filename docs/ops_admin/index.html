@@ -639,6 +639,24 @@ nav .sgrp{font-size:11px;color:var(--mute);padding:6px 12px 2px 14px;letter-spac
 /* 모바일 메뉴 찾기 · 동기화 결과 */
 .menu-search{display:flex;align-items:center;gap:8px;margin-bottom:12px}.menu-search .inp{flex:1;min-width:0}.menu-search .btn{flex:none}.menu-search-state{margin:0 0 12px;color:var(--sub);font-size:13px}.menu-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px}.menu-quick a{display:flex;align-items:center;gap:8px;min-height:48px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-decoration:none;color:var(--ink);font-weight:600}.menu-quick a .ti{color:var(--accent)}.mgrp [hidden],.mgrps [hidden],.menu-search [hidden]{display:none!important}.sync-state{order:98;flex:none;align-self:center;min-height:36px;padding:5px 9px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--sub);font-size:12px;cursor:pointer;white-space:nowrap}.sync-state.warn{background:var(--amberbg);border-color:var(--amber);color:var(--amber)}.sync-row{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.sync-row .m{flex:1;min-width:0}.sync-row .s{font-size:13px;color:var(--sub);margin-top:4px;overflow-wrap:anywhere}.sync-row .pill{flex:none}.sync-note{font-size:13px;color:var(--sub);line-height:1.7;margin:12px 0 0}
 @media(max-width:900px){.menu-search .inp,.login .inp{font-size:16px}.menu-search .btn,.mgrp .mitems a,.otab,.osync,.sync-state{min-height:44px}.otab .cx{display:inline-grid;place-items:center;min-width:30px;min-height:32px}.topbar .x{min-width:44px;min-height:44px}.sync-row{gap:8px}.sync-row .pill{font-size:11px}.menu-quick a{font-size:14px}}
+
+/* 사이드바 정리 (2026-12-18): 그룹 항상 펼침 · 아이콘 · 시스템 메뉴 하단 */
+.side .ngrp .nitems{display:block}
+.side .ngrp>.grp,.side .grp{display:block;font-size:11.5px;font-weight:700;color:var(--mute);letter-spacing:.4px;padding:14px 10px 4px;cursor:default}
+.side nav>a.it:first-child{margin-top:8px}
+.side a.it,.side .ngrp .nitems a.it{gap:10px;padding:7px 10px;font-size:14.5px}
+.side a.it>.ti{font-size:18px;color:var(--mute);flex:none}
+.side a.it.on>.ti{color:var(--brand)}
+.side .sysnav{border-top:1px solid var(--line);padding:8px 12px;display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.side .sysnav a.it{font-size:12.5px;padding:6px 8px;gap:6px;color:var(--mute);white-space:nowrap;overflow:hidden}
+.side .sysnav a.it>.ti{font-size:15px}
+.side .sysnav a.it.on{color:var(--brand)}
+.htodo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;padding:12px 16px}
+.htodo>b{font-size:14px;margin-right:4px}
+.htodo .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line);font-size:13px;color:var(--sub);text-decoration:none}
+.htodo .chip b{color:var(--ink)}.htodo .chip.r b{color:var(--red)}.htodo .chip.a b{color:var(--amber)}
+.htodo .more{margin-left:auto;font-size:13px;color:var(--brand);text-decoration:none;font-weight:600}
+.htodo .ok{color:var(--mute);font-size:13px}
 </style>
 </head>
 <body>
@@ -865,51 +883,49 @@ function persist(){ if (DEMO) return; clearTimeout(_pt); _pt=setTimeout(function
 var MENU = [
   {grp:'', items:[{k:'home',t:'홈',ic:'home'}]},
   {grp:'상품 · 재고', ic:'package', items:[
-    {k:'todo',t:'확인할 일',ic:'list-check'},
     {k:'products',t:'상품 관리',ic:'package'},
     {k:'stock',t:'재고 입출고',ic:'barcode'},
     {k:'barcode',t:'바코드 점검',ic:'barcode-off'},
     {k:'cost',t:'원가 · 마진',ic:'calculator'}]},
-  {grp:'쇼핑몰 · 사방넷', ic:'building-store', items:[
+  {grp:'판매 채널', ic:'building-store', items:[
     {k:'chmgr',t:'채널 관리',ic:'layout-grid'},
-    {k:'register',t:'사방넷 등록',ic:'cloud-upload'},
-    {k:'reg',t:'사방넷 점검',ic:'building-store'},
-    {k:'reco',t:'플랫폼 추천',ic:'bulb'}]},
-  {grp:'크림 · 포이즌', ic:'gavel', items:[
     {k:'kream',t:'크림',ic:'gavel'},
     {k:'poizon',t:'포이즌',ic:'brand-shopee'},
-    {k:'channel',t:'출고',ic:'shoe'}]},
-  {grp:'매출', ic:'chart-bar', items:[
-    {k:'sales',t:'매출',ic:'chart-bar'},
-    {k:'close',t:'월 마감',ic:'calendar-check'},
+    {k:'channel',t:'크림 · 포이즌 출고',ic:'shoe'}]},
+  {grp:'주문 · 정산', ic:'chart-bar', items:[
+    {k:'orders',t:'주문 · 발주',ic:'truck-delivery',soon:1},
     {k:'settle',t:'정산 · 입금',ic:'building-bank',owner:1},
-    {k:'orders',t:'주문 · 발주',ic:'truck-delivery',soon:1}]},
+    {k:'sales',t:'매출',ic:'chart-bar'},
+    {k:'close',t:'월 마감',ic:'calendar-check'}]},
   {grp:'공구 · 마케팅', ic:'speakerphone', items:[
     {k:'gonggu',t:'공동구매',ic:'users-group'},
     {k:'influencer',t:'인스타 공구',ic:'brand-instagram'}]},
-  {grp:'기타', ic:'dots', items:[
+  {grp:'시스템', sys:1, ic:'settings', items:[
+    {k:'reg',t:'사방넷 점검',ic:'plug-connected'},
     {k:'owner',t:'총괄 관리',ic:'crown',owner:1},
+    {k:'settings',t:'설정',ic:'settings'},
     {k:'links',t:'기존 프로그램',ic:'apps'},
-    {k:'archive',t:'보관함',ic:'archive',owner:1},
-    {k:'settings',t:'설정',ic:'settings'}]}
+    {k:'archive',t:'보관함',ic:'archive',owner:1}]},
+  /* 메뉴에서 숨김 — 화면·데이터는 그대로 (주소로 열림) */
+  {grp:'숨김', hide:1, items:[
+    {k:'todo',t:'확인할 일',ic:'list-check'},
+    {k:'register',t:'사방넷 등록',ic:'cloud-upload'},
+    {k:'reco',t:'플랫폼 추천',ic:'bulb'}]}
 ];
 /* 총괄 전용 메뉴는 총괄에게만 */
-function menuGroups(){ return MENU.map(function(g){ return Object.assign({},g,{items:g.items.filter(function(i){ return !i.owner||isOwner(); })}); }).filter(function(g){ return g.items.length; }); }
+function menuGroups(){ return MENU.filter(function(g){ return !g.hide; }).map(function(g){ return Object.assign({},g,{items:g.items.filter(function(i){ return !i.owner||isOwner(); })}); }).filter(function(g){ return g.items.length; }); }
 function lowCount(){ return S.products.filter(function(p){ return stockState(p)==='low'; }).length; }
 function shell(){
-  var navOpen=lsGet('hubNavOpen')||{};
-  var nav = menuGroups().map(function(g){
-    var ps='', open = !!navOpen[g.grp];
-    if (!g.grp) return g.items.map(function(i){ return '<a class="it" href="#'+i.k+'" data-k="'+i.k+'">'+i.t+'</a>'; }).join('')+'<div class="navall"><button type="button" data-navall="1">전체 열기</button><button type="button" data-navall="0">전체 접기</button></div>';
-    return '<div class="ngrp'+(open?' open':'')+'" data-ng="'+esc(g.grp)+'"><button class="grp" type="button"><span>'+g.grp+'</span><i class="ti ti-chevron-down"></i></button><div class="nitems">'+g.items.map(function(i){
-      var sh = i.sub && i.sub!==ps && g.items.some(function(x){ return x.sub && x.sub!==i.sub; }) ? '<div class="sgrp">'+i.sub+'</div>' : ''; ps = i.sub||'';
-      var badge = i.soon ? '<span class="soon">준비중</span>' : '';
-      return sh+'<a class="it" href="#'+i.k+'" data-k="'+i.k+'">'+i.t+badge+'</a>';
-    }).join('')+'</div></div>';
+  var itm=function(i){ return '<a class="it" href="#'+i.k+'" data-k="'+i.k+'"><i class="ti ti-'+i.ic+'"></i><span>'+i.t+'</span>'+(i.soon?'<span class="soon">준비중</span>':'')+'</a>'; };
+  var G=menuGroups();
+  var nav = G.filter(function(g){ return !g.sys; }).map(function(g){
+    if (!g.grp) return g.items.map(itm).join('');
+    return '<div class="ngrp open"><div class="grp">'+g.grp+'</div><div class="nitems">'+g.items.map(itm).join('')+'</div></div>';
   }).join('');
+  var sysnav = G.filter(function(g){ return g.sys; }).map(function(g){ return '<div class="sysnav">'+g.items.map(itm).join('')+'</div>'; }).join('');
   $('app').innerHTML =
     '<aside class="side"><a class="brand" href="#home" title="홈으로"><img src="../icon-192.png" alt=""><div>셀렉트인 OPS<small>'+(HUBCH==='next'?'ops_admin · 총괄':'ops_work · 업무')+'</small></div></a>'+
-    '<nav>'+nav+'</nav>'+
+    '<nav>'+nav+'</nav>'+sysnav+
     '<div class="me"><div class="av">'+esc((S.me.name||'?').slice(0,1))+'</div><div style="flex:1;min-width:0"><b>'+esc(S.me.name)+'</b><small>'+esc(S.me.role)+(DEMO?' · 체험 모드':'')+'</small></div>'+
     '<button class="x" title="로그아웃" id="sout"><i class="ti ti-logout"></i></button></div></aside>'+
     '<main><div class="topbar"><a href="#home" style="display:flex;align-items:center;gap:10px;flex:1;text-decoration:none"><img src="../icon-192.png" alt=""><b>셀렉트인 OPS</b></a><button class="x" id="mrefresh" title="새로고침"><i class="ti ti-refresh"></i></button></div><div class="otabs" id="otabs"></div><div class="wrap" id="view"></div></main>'+
@@ -922,8 +938,6 @@ function shell(){
     '</nav>';
   $('sout').onclick = logout;
   $('mrefresh').onclick = syncAll;
-  document.querySelectorAll('[data-navall]').forEach(function(b){ b.onclick=function(){ var on=b.dataset.navall==='1', o={}; document.querySelectorAll('.side .ngrp').forEach(function(g){ g.classList.toggle('open',on); o[g.dataset.ng]=on; }); if(!on){ var cur=document.querySelector('.side .ngrp .it.on'); if(cur){ var cg=cur.closest('.ngrp'); cg.classList.add('open'); o[cg.dataset.ng]=true; } } lsSet('hubNavOpen',o); }; });
-  document.querySelectorAll('.side .ngrp>.grp').forEach(function(b){ b.onclick=function(){ var g=b.parentNode; g.classList.toggle('open'); var o=lsGet('hubNavOpen')||{}; o[g.dataset.ng]=g.classList.contains('open'); lsSet('hubNavOpen',o); }; });
 }
 function setActive(k){
   document.querySelectorAll('[data-k]').forEach(function(a){ a.classList.toggle('on', a.dataset.k===k || (k==='more' && false)); });
@@ -1873,12 +1887,23 @@ function syncWarnHtml(){
     '<div class="sm" style="margin-top:4px;line-height:1.7;overflow-wrap:anywhere">'+bad.map(function(b){ return '<a href="'+b.u+'" target="_blank" rel="noopener" style="color:inherit"><b>'+esc(b.n)+'</b></a> '+(b.h===null?'기록 없음':(b.h>=48?Math.floor(b.h/24)+'일':b.h+'시간')+' 전 마지막'); }).join(' · ')+
     '<br>판매자센터에 로그인한 뒤 OPS 동기화 북마크를 실행하고 창을 켜 두세요. 끊긴 동안 매출판 크림·포이즌 매출이 빠져요.</div></div></div></div>';
 }
+/* 홈 맨 위 — 확인할 일 요약 (전체는 #todo) */
+function homeTodoHtml(){
+  if(!S.products||!S.products.length) return '';
+  var d=todoDefault(), P=S.products.filter(function(p){ return (d.corp==='전체'||p.corp===d.corp) && (d.own==='전체'||todoOwnerOf(p)===d.own); });
+  var q=(d.corp==='전체'?'':'&c='+encodeURIComponent(d.corp))+(d.own==='전체'?'':'&o='+encodeURIComponent(d.own));
+  var L=todoChecks().map(function(c){ return {k:c[0], t:c[1], n:P.filter(c[2]).length}; }).filter(function(x){ return x.n; });
+  var href=function(k){ return k==='margin'?'#cost':'#products?f='+k+q; };
+  return '<div class="card htodo"><b>확인할 일</b><span class="sm">'+esc(d.corp==='전체'?'두 법인':d.corp)+(d.own==='전체'?'':' · '+esc(d.own))+'</span>'+
+    (L.length?L.map(function(x){ return '<a class="chip'+(x.k==='out'?' r':x.k==='low'||x.k==='margin'?' a':'')+'" href="'+href(x.k)+'">'+esc(x.t)+' <b class="num">'+won(x.n)+'</b></a>'; }).join(''):'<span class="ok">확인할 것이 없어요</span>')+
+    '<a class="more" href="#todo">전체 보기 ›</a></div>';
+}
 VIEWS.home = {
   html: function(){
     var td=today(), d=new Date(Date.now()+9*36e5), wd='일월화수목금토'.charAt(d.getUTCDay());
     return '<div class="ph"><div><h1>'+esc(S.me.name)+'님, 안녕하세요</h1><p>'+td.replace(/-/g,'.')+' ('+wd+')</p></div>'+
-      '<div class="acts"><a class="btn" href="#todo"><i class="ti ti-list-check"></i><span>확인할 일</span></a><a class="btn pri" href="#stock"><i class="ti ti-barcode"></i><span>입출고</span></a></div></div>'+
-      salesHtml()+'<div class="card" id="hcal"><h2>행사 일정</h2><div class="empty">일정 불러오는 중…</div></div>';
+      '<div class="acts"><a class="btn pri" href="#stock"><i class="ti ti-barcode"></i><span>입출고</span></a></div></div>'+
+      homeTodoHtml()+salesHtml()+'<div class="card" id="hcal"><h2>행사 일정</h2><div class="empty">일정 불러오는 중…</div></div>';
   },
   bind: function(){
     salesBind();
@@ -4223,7 +4248,7 @@ VIEWS.more = {
       '<div class="menu-quick" aria-label="자주 쓰는 업무">'+[{k:'sales',t:'매출 확인',ic:'chart-bar'},{k:'influencer',t:'인스타 공구',ic:'brand-instagram'},{k:'products',t:'상품 찾기',ic:'package'},{k:'stock',t:'재고 입출고',ic:'barcode'}].map(function(i){return '<a href="#'+i.k+'"><i class="ti ti-'+i.ic+'"></i>'+i.t+'</a>';}).join('')+'</div><div class="mgrps">'+
       menuGroups().filter(function(g){return g.grp;}).map(function(g){
         var subs=[],by={};g.items.forEach(function(i){var k=i.sub||'';if(!by[k]){by[k]=[];subs.push(k);}by[k].push(i);});
-        var isOpen=op[g.grp]===undefined?g.grp!=='기타':!!op[g.grp];
+        var isOpen=op[g.grp]===undefined?!g.sys:!!op[g.grp];
         return '<details class="card mgrp"'+(isOpen?' open':'')+' data-g="'+esc(g.grp)+'"><summary><b>'+g.grp+'</b><i class="ti ti-chevron-down cv"></i></summary>'+
           subs.map(function(k){return (k&&subs.length>1?'<div class="msub">'+esc(k)+'</div>':'')+'<div class="mitems">'+by[k].map(function(i){
             return '<a href="#'+i.k+'" data-menu-key="'+esc(i.k)+'" data-menu-title="'+esc(i.t)+'" class="'+(i.soon?'soon':'')+'"><span>'+esc(i.t)+'</span>'+(i.soon?'<em>준비중</em>':'')+'</a>';}).join('')+'</div>';}).join('')+'</details>';
