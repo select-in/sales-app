@@ -884,8 +884,6 @@ var MENU = [
   {grp:'', items:[{k:'home',t:'홈',ic:'home'}]},
   {grp:'상품 · 재고', ic:'package', items:[
     {k:'products',t:'상품 관리',ic:'package'},
-    {k:'stock',t:'재고 입출고',ic:'barcode'},
-    {k:'barcode',t:'바코드 점검',ic:'barcode-off'},
     {k:'cost',t:'원가 · 마진',ic:'calculator'}]},
   {grp:'판매 채널', ic:'building-store', items:[
     {k:'chmgr',t:'채널 관리',ic:'layout-grid'},
@@ -909,6 +907,8 @@ var MENU = [
   /* 메뉴에서 숨김 — 화면·데이터는 그대로 (주소로 열림) */
   {grp:'숨김', hide:1, items:[
     {k:'todo',t:'확인할 일',ic:'list-check'},
+    {k:'stock',t:'재고 입출고',ic:'barcode'},
+    {k:'barcode',t:'바코드 점검',ic:'barcode-off'},
     {k:'register',t:'사방넷 등록',ic:'cloud-upload'},
     {k:'reco',t:'플랫폼 추천',ic:'bulb'}]}
 ];
@@ -1902,7 +1902,7 @@ VIEWS.home = {
   html: function(){
     var td=today(), d=new Date(Date.now()+9*36e5), wd='일월화수목금토'.charAt(d.getUTCDay());
     return '<div class="ph"><div><h1>'+esc(S.me.name)+'님, 안녕하세요</h1><p>'+td.replace(/-/g,'.')+' ('+wd+')</p></div>'+
-      '<div class="acts"><a class="btn pri" href="#stock"><i class="ti ti-barcode"></i><span>입출고</span></a></div></div>'+
+      '</div>'+
       homeTodoHtml()+salesHtml()+'<div class="card" id="hcal"><h2>행사 일정</h2><div class="empty">일정 불러오는 중…</div></div>';
   },
   bind: function(){
@@ -4245,7 +4245,7 @@ VIEWS.more = {
     var op=lsGet('hubMoreOpen')||{};
     return '<div class="ph"><div><h1>전체 메뉴</h1><p>필요한 업무를 검색하고 바로 열어보세요</p></div></div>'+
       '<div class="menu-search"><input type="search" id="msearch" class="inp" placeholder="메뉴 찾기 · 공구, 원가, 매출" aria-label="메뉴 찾기" autocomplete="off"><button type="button" class="btn" id="mclear" hidden>지우기</button></div><p class="menu-search-state" id="msearchstate" role="status" aria-live="polite">메뉴 이름이나 업무로 찾아보세요. 예: 공구, 원가, 매출</p>'+
-      '<div class="menu-quick" aria-label="자주 쓰는 업무">'+[{k:'sales',t:'매출 확인',ic:'chart-bar'},{k:'influencer',t:'인스타 공구',ic:'brand-instagram'},{k:'products',t:'상품 찾기',ic:'package'},{k:'stock',t:'재고 입출고',ic:'barcode'}].map(function(i){return '<a href="#'+i.k+'"><i class="ti ti-'+i.ic+'"></i>'+i.t+'</a>';}).join('')+'</div><div class="mgrps">'+
+      '<div class="menu-quick" aria-label="자주 쓰는 업무">'+[{k:'sales',t:'매출 확인',ic:'chart-bar'},{k:'influencer',t:'인스타 공구',ic:'brand-instagram'},{k:'products',t:'상품 찾기',ic:'package'},{k:'cost',t:'원가 · 마진',ic:'calculator'}].map(function(i){return '<a href="#'+i.k+'"><i class="ti ti-'+i.ic+'"></i>'+i.t+'</a>';}).join('')+'</div><div class="mgrps">'+
       menuGroups().filter(function(g){return g.grp;}).map(function(g){
         var subs=[],by={};g.items.forEach(function(i){var k=i.sub||'';if(!by[k]){by[k]=[];subs.push(k);}by[k].push(i);});
         var isOpen=op[g.grp]===undefined?!g.sys:!!op[g.grp];
