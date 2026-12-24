@@ -39,6 +39,7 @@ ctx.SALES.rows=[sale(100000)]; ctx.ST.bank=[];
 assert.equal(ctx.stCalc().gs[0].st,'확인 전');
 // 실제 정산(정산일정)이 있으면 그 판매기간의 추정은 빠지고 실제 금액으로 한 번만 셈
 const ab=(d,a,pd)=>[d,corp,'에이블리',a,pd];
+ctx.S.config={settle_cyc:{value:JSON.stringify([['에이블리','매일']])}};   // 매출판 입금예정일 그대로 쓰는 채널 기준
 ctx.SALES.rows=[ab('2026-11-20',500000,'2026-12-02'),ab('2026-11-25',400000,'2026-12-07'),ab('2026-12-20',300000,'2026-12-30')];
 const real=(st,amt=850000)=>[{corp,pf:'에이블리',day,amt,from:'2026-11-16',to:'2026-11-30',st,note:'',at:''}];
 const view=()=>JSON.parse(JSON.stringify(ctx.stCalc().gs.map(g=>[g.payDay,g.settle,g.st,!!g.real])));
@@ -53,13 +54,38 @@ assert.equal(ctx.stCalc().unk.length,0);
 ctx.ST.cal='pay'; assert.equal(ctx.stCalData(ctx.stCalc()).L.reduce((n,g)=>n+g.amt,0),1150000);
 ctx.SALES.rows=[ab('2026-12-03',300000,'2026-12-15')]; ctx.ST.bank=span;   // 다음 정산 차례 매출은 추정일이 지나도 미입금 아님
 assert.equal(view()[1][2],'예정');
-delete ctx.SALES.real;
+delete ctx.SALES.real; ctx.S.config={};
 // 섞여 들어오는 채널은 이달 입금 합계로 오래된 정산부터 채우고, 모자라면 그 뒤는 미입금
 const ck=(a,pd)=>[pd,corp,'크로켓',a,pd];
-ctx.SALES.rows=[ck(100000,'2026-12-05'),ck(200000,'2026-12-08'),ck(300000,'2026-12-12'),ck(1000,'2026-12-14')];
+ctx.SALES.rows=[ck(100000,'2026-12-05'),ck(200000,'2026-12-08'),ck(300000,'2026-12-11'),ck(1000,'2026-12-14')];
 ctx.ST.bank=[...span,{date:'2026-12-11',ent:corp,memo:'크로켓정산',in:310000}];
 assert.deepEqual(view().map(x=>x[2]),['합계일치','합계일치','미입금','미입금']);
 assert.equal(ctx.stCalc().unk.length,0);
+// 두 스토어는 한 묶음, 10% 안쪽 부족은 차액 · 예전 키워드 저장본이 있어도 새 기본 키워드가 적용됨
+ctx.S.config={settle_kw:{value:JSON.stringify([['스마트스토어|네이버|스토어팜','네이버']])}};
+ctx.SALES.rows=[['2026-12-01',corp,'셀렉트인하우스 공구',600000,'2026-12-10'],['2026-12-01',corp,'모아하우스 공구',400000,'2026-12-10']];
+ctx.ST.bank=[...span,{date:day,ent:corp,memo:'스마트스토어정산 네이버파이낸셜',in:500000},{date:'2026-12-11',ent:corp,memo:'스마트스토어정산 네이버파이낸셜',in:420000}];
+{ const r=ctx.stCalc(); assert.deepEqual([...r.gs.map(g=>g.st)],['합계일치','합계일치']); assert.equal(r.pools.length,1); assert.equal(r.pools[0].diff,-80000); assert.equal(r.pools[0].st,'차액'); assert.equal(r.unk.length,0); }
+ctx.S.config={};
+// 정산 주기·영업일: 월2회 / 월1회 / 주말·공휴일 → 다음 영업일
+assert.equal(ctx.stEff('에이블리','2026-12-15','x'),'2026-12-28');
+assert.equal(ctx.stEff('에이블리','2026-11-16','x'),'2026-12-10');
+assert.equal(ctx.stEff('퀸잇','2026-12-31','x'),'2027-01-15');
+assert.equal(ctx.stEff('T deal','2026-12-01','2026-12-12'),'2026-12-14');
+assert.equal(ctx.stEff('T deal','2026-12-01',''),'');
+assert.equal(ctx.stCycParse('월1회 40일'),null);
+// 월2회 채널은 여러 날 예정을 한 입금과 비교하고, 확인 때는 원래 입금예정일별로 보내되 통장 거래는 한 번만
+ctx.SALES.rows=[ab('2026-11-20',500000,'2026-12-02'),ab('2026-11-25',400000,'2026-12-07')];
+ctx.ST.bank=[...span,{id:'z',date:day,ent:corp,memo:'에이블리',in:900000}];
+{ const g=ctx.stCalc().gs; assert.equal(g.length,1); assert.equal(g[0].st,'통장일치'); assert.ok(g[0].can); assert.deepEqual(Object.keys(g[0].days),['2026-12-02','2026-12-07']); }
+// 매출판 묶음 하나가 두 정산 차례에 걸치면 입금확인 버튼을 막음
+ctx.SALES.rows=[ab('2026-11-15',1000,'2026-12-02'),ab('2026-11-16',900000,'2026-12-02')];
+assert.equal(ctx.stCalc().gs[0].can,false);
+// 겐더샵은 통장이 없으면 확인 불가, 올리면 대사
+ctx.SALES.rows=[[day,'겐더샵','크림',100000,day]]; ctx.ST.bank=span;
+assert.equal(ctx.stCalc().gs[0].st,'확인 불가');
+ctx.ST.bank=[...span,{date:day,ent:'겐더샵',memo:'크림',in:100000}];
+assert.equal(ctx.stCalc().gs[0].st,'통장일치');
 const sheets={안내:[[],[],[],[]],우리:[['거래일시','출금금액','입금금액','적요','기재내용'],[new Date(2026,11,10,23,59),0,'1,000','이체','크림']]};
 const [tx]=ctx.stParse({read:()=>({SheetNames:Object.keys(sheets),Sheets:sheets}),utils:{sheet_to_json:s=>s}},[]);
 assert.deepEqual([tx.date,tx.time,tx.in,tx.memo],[day,'23:59',1000,'이체 크림']);
