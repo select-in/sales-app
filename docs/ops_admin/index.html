@@ -1383,7 +1383,7 @@ function arLoad(){
 /* ===================== 정산 · 입금 (총괄 전용) =====================
  * 정산 예정 = 매출판(사방넷 API·스마트스토어 연동)의 정산예정액·입금예정일·입금확인 — 'sales' 응답 그대로 (자동)
  * 통장 = OPS DB 「통장내역」 (은행 엑셀 올리기) → 입금예정일 × 법인 × 플랫폼 묶음과 자동 대사 → 확인하면 매출판 입금확인 Y */
-var ST = {ym:'', corp:'전체', tab:'match', bank:null, bankKey:'', f:''};
+var ST = {ym:'', corp:'전체', tab:'match', bank:null, bankKey:'', f:'', day:''};
 var ST_KW_DEF = [['스마트스토어|네이버|스토어팜','네이버'],['크림|kream','크림'],['포이즌|poizon','POIZON|포이즌|득물'],['지마켓|G마켓|옥션|ESM|gmarket|auction','G마켓|지마켓|옥션|이베이'],['11번가|11st','11번가|에스케이플래닛|SK플래닛'],['무신사','무신사'],['29cm','29CM|에이플러스비'],['에이블리','에이블리'],['지그재그|zigzag','카카오스타일|지그재그'],['롯데온','롯데'],['SSG|신세계','에스에스지|SSG'],['오늘의집','버킷플레이스'],['카카오','카카오']];
 var ST_CATS = ['플랫폼정산','도소매입금','기타입금','매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','세금','금융비용','내부이체','기타지출'];
 var ST_OPEX = ['매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','기타지출'];
@@ -1459,6 +1459,27 @@ function stConfirm(list, btn){
     SALES=null; return Promise.all([salesLoad(true), stBankLoad(true)]);
   }).then(stDraw).catch(function(e){ fail(e); if(btn) btn.disabled=false; });
 }
+/* 정산 달력: 입금예정일별 정산 예정 합계. 날짜를 누르면 그날 플랫폼별 내역. 예정일은 매출판 「설정」의 정산·입금소요일로 계산된 값 */
+function stCalHtml(R){
+  var D={}, td=today(), first=ST.ym+'-01', n=new Date(+ST.ym.slice(0,4),+ST.ym.slice(5),0).getDate(), lead=new Date(+ST.ym.slice(0,4),+ST.ym.slice(5)-1,1).getDay();
+  R.gs.forEach(function(g){ if(!g.payDay) return; var d=D[g.payDay]||(D[g.payDay]={t:0,un:0,late:0,L:[]}); d.t+=g.settle; d.un+=g.unpaid; if(g.st==='미입금'||g.st==='키워드없음') d.late+=g.unpaid; d.L.push(g); });
+  var man=function(v){ return v>0&&v<1e4?'1↓':won(Math.round(v/1e4)); };
+  if(!ST.day||ST.day.slice(0,7)!==ST.ym) ST.day=td.slice(0,7)===ST.ym?td:(Object.keys(D).sort()[0]||first);
+  var c='';
+  ['일','월','화','수','목','금','토'].forEach(function(w,i){ c+='<div class="sm" style="text-align:center;padding:4px 0'+(i===0?';color:var(--red)':'')+'">'+w+'</div>'; });
+  for(var i=0;i<lead;i++) c+='<div></div>';
+  for(var k=1;k<=n;k++){
+    var y=ST.ym+'-'+(k<10?'0':'')+k, d=D[y], on=y===ST.day;
+    c+='<button type="button" data-stday="'+y+'" aria-pressed="'+on+'" aria-label="'+k+'일'+(d?' 정산 예정 '+won(Math.round(d.t))+'원':'')+'" style="min-width:0;min-height:58px;padding:5px 3px;border:1px solid '+(on?'var(--accent)':'var(--line)')+';border-radius:10px;background:'+(y===td?'var(--bg)':'transparent')+';color:inherit;font:inherit;text-align:center;cursor:pointer;overflow:hidden">'+
+      '<span style="display:block;font-size:12px'+(y===td?';font-weight:700':'')+'">'+k+'</span>'+
+      (d?'<b class="num" style="display:block;font-size:11px;white-space:nowrap;margin-top:4px'+(d.late>0?';color:var(--red)':d.un<=0?';opacity:.45':'')+'">'+man(d.un>0?d.un:d.t)+'</b>':'')+'</button>';
+  }
+  var S1=D[ST.day], L=S1?S1.L.slice().sort(function(a,b){ return b.settle-a.settle; }):[];
+  return '<div class="grid g2"><div class="card"><h2>정산 달력 <small>'+esc(ST.corp)+' · 단위 만원</small></h2><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">'+c+'</div>'+
+    '<p class="sm" style="margin:10px 0 0">빨강 = 예정일이 지났는데 통장에서 확인 안 됨 · 흐림 = 입금 확인. 예정일은 매출판 「설정」의 정산·입금소요일로 계산한 추정일이라 실제 지급일과 다를 수 있어요.</p></div>'+
+    '<div class="card"><h2>'+(+ST.day.slice(5,7))+'월 '+(+ST.day.slice(8))+'일 <small>총 '+won(L.length)+'개'+(S1?' · '+won(Math.round(S1.t))+'원':'')+'</small></h2>'+
+    (L.length?'<div class="mclist">'+L.map(function(g){ return '<div class="mcrow"><div class="t"><b>'+esc(g.pf)+'</b><span class="num"><b>'+won(Math.round(g.settle))+'</b>원</span></div><div class="s"><span>'+esc(g.corp)+'</span><span>매출일 '+esc(g.from.slice(5))+(g.to!==g.from?'~'+esc(g.to.slice(5)):'')+'</span>'+stPill(g.st)+'</div></div>'; }).join('')+'</div>':'<div class="empty">이날 정산 예정이 없어요</div>')+'</div></div>';
+}
 function stDraw(){
   var el=$('stbox'); if(!el) return;
   if(!SALES||!SALES.cols||SALES.cols.indexOf('payDay')<0){ el.innerHTML='<div class="card"><div class="empty">매출판에서 입금예정일을 받지 못했어요 (총괄 계정으로 로그인했는지 확인)</div></div>'; return; }
@@ -1474,7 +1495,7 @@ function stDraw(){
     '<div class="kpi"><div class="k"><i class="ti ti-circle-check"></i>입금 확인</div><div class="v num">'+salesMan(paid)+'</div><div class="sm">지급일 지난 정산 '+rate+'% 맞음</div></div>'+
     '<div class="kpi"><div class="k"><i class="ti ti-alert-triangle"></i>미입금</div><div class="v num"'+(missAmt?' style="color:var(--red)"':'')+'>'+salesMan(missAmt)+'</div><div class="sm">예정일 지났는데 통장에 없음 · '+won(miss.length)+'묶음</div></div>'+
     '<div class="kpi"><div class="k"><i class="ti ti-calendar-time"></i>앞으로 들어올 돈</div><div class="v num">'+salesMan(sum(plan,function(g){ return g.settle; }))+'</div><div class="sm">'+won(plan.length)+'묶음</div></div></div>';
-  h+='<div class="seg" id="sttab" style="margin:16px 0 12px">'+[['match','입금 대사'],['bank','통장 내역'],['pl','이달 손익']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div>';
+  h+='<div class="seg" id="sttab" style="margin:16px 0 12px">'+[['match','입금 대사'],['cal','정산 달력'],['bank','통장 내역'],['pl','이달 손익']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div>';
   if(ST.tab==='match'){
     var L=R.gs.filter(function(g){ return !ST.f||g.st===ST.f; }).filter(function(g){ return ST.f==='확인완료'||g.st!=='확인완료'; });
     var cnt={}; R.gs.forEach(function(g){ cnt[g.st]=(cnt[g.st]||0)+1; });
@@ -1488,6 +1509,8 @@ function stDraw(){
        :'<div class="empty">'+(ST.f?'해당 정산이 없어요':'처리할 정산이 없어요')+'</div>')+
       '<p class="sm" style="margin:10px 0 0">정산 예정은 매출판(사방넷 API·스마트스토어 연동)에서 자동으로 와요. 통장 적요가 플랫폼 키워드와 맞고 입금예정일 −1~+4일 안에 금액이 맞으면 「통장일치」, 3% 안이면 「금액 다름」. <a href="#" id="stkw">플랫폼 ↔ 통장 키워드</a></p></div>';
     if(R.unk.length) h+='<div class="card" style="margin-top:16px"><h2>정산과 안 맞는 플랫폼 입금 <small>총 '+won(R.unk.length)+'건</small></h2><div class="mclist">'+R.unk.slice(0,60).map(function(t){ return '<div class="mcrow"><div class="t"><b>'+esc(t.memo)+'</b><span class="num"><b>'+won(t['in'])+'</b>원</span></div><div class="s"><span>'+esc(t.date)+' '+esc(t.time)+'</span><span>'+esc(t.ent)+' · '+esc(t.acct)+'</span></div></div>'; }).join('')+'</div><p class="sm" style="margin:8px 0 0">여러 날 정산이 합쳐 들어왔거나 입금예정일이 실제와 다른 경우예요.</p></div>';
+  } else if(ST.tab==='cal'){
+    h+=stCalHtml(R);
   } else if(ST.tab==='bank'){
     var B=R.bank.slice().sort(function(a,b){ return (b.date+b.time).localeCompare(a.date+a.time); }), ct={};
     B.forEach(function(t){ ct[t.cat2]=(ct[t.cat2]||0)+(t['in']||0)+(t.out||0); });
@@ -1511,6 +1534,7 @@ function stDraw(){
   }
   el.innerHTML=h;
   el.querySelectorAll('#sttab button').forEach(function(b){ b.onclick=function(){ ST.tab=b.dataset.v; stDraw(); }; });
+  el.querySelectorAll('[data-stday]').forEach(function(b){ b.onclick=function(){ ST.day=b.dataset.stday; stDraw(); var x=document.querySelector('[data-stday="'+ST.day+'"]'); if(x) x.focus({preventScroll:true}); }; });
   el.querySelectorAll('#stf button').forEach(function(b){ b.onclick=function(){ ST.f=b.dataset.v; stDraw(); }; });
   el.querySelectorAll('[data-stok]').forEach(function(b){ b.onclick=function(){ var g=R.gs[+b.dataset.stok];
     if(g.st==='금액 다름'&&b.dataset.sure!=='1'){ b.dataset.sure='1'; b.textContent='차액 있음 · 한 번 더'; return; } stConfirm([g],b); }; });
