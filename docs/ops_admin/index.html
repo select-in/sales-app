@@ -1384,7 +1384,9 @@ function arLoad(){
  * 정산 예정 = 매출판(사방넷 API·스마트스토어 연동)의 정산예정액·입금예정일·입금확인 — 'sales' 응답 그대로 (자동)
  * 통장 = OPS DB 「통장내역」 (은행 엑셀 올리기) → 입금예정일 × 법인 × 플랫폼 묶음과 자동 대사 → 확인하면 매출판 입금확인 Y */
 var ST = {ym:'', corp:'전체', tab:'match', bank:null, bankKey:'', f:'', day:'', cal:'pay'};
-var ST_KW_DEF = [['스마트스토어|네이버|스토어팜','네이버'],['크림|kream','크림'],['포이즌|poizon','POIZON|포이즌|득물'],['지마켓|G마켓|옥션|ESM|gmarket|auction','G마켓|지마켓|옥션|이베이'],['11번가|11st','11번가|에스케이플래닛|SK플래닛'],['무신사','무신사'],['29cm','29CM|에이플러스비'],['에이블리','에이블리'],['지그재그|zigzag','카카오스타일|지그재그'],['롯데온','롯데'],['SSG|신세계','에스에스지|SSG'],['오늘의집','버킷플레이스'],['카카오','카카오']];
+var ST_KW_DEF = [['스마트스토어|네이버|스토어팜|셀렉트인하우스|모아하우스','네이버파이낸셜|스마트스토어'],['크로켓','크로켓'],['퀸잇','퀸잇'],['쿠팡','쿠팡'],['크림|kream','크림'],['포이즌|poizon','POIZON|포이즌|득물'],['지마켓|G마켓|옥션|ESM|gmarket|auction','G마켓|지마켓|옥션|이베이'],['11번가|11st','11번가|에스케이플래닛|SK플래닛'],['무신사','무신사'],['29cm','29CM|에이플러스비'],['에이블리','에이블리'],['지그재그|zigzag','카카오스타일|지그재그'],['롯데온','롯데'],['SSG|신세계','에스에스지|SSG'],['오늘의집','버킷플레이스'],['카카오','카카오']];
+/* 날마다 여러 날 치가 섞여 들어오는 채널 — 하루 단위로 안 맞으므로 이달 입금 합계로 오래된 정산부터 채움 */
+var ST_ROLL = /스마트스토어|셀렉트인하우스|모아하우스|크로켓|롯데온|ESM|지마켓|옥션/i;
 var ST_CATS = ['플랫폼정산','도소매입금','기타입금','매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','세금','금융비용','내부이체','기타지출'];
 var ST_OPEX = ['매입','인건비','물류비','광고비','임차료','지급수수료','카드대금','기타지출'];
 var ST_RULES = [['급여|월급|상여|국민연금|건강보험|고용보험|근로복지','인건비','out'],['CJ|대한통운|택배|로젠|한진|우체국','물류비','out'],['페이스북|FACEBK|META|메타|광고','광고비','out'],['임대|월세|관리비','임차료','out'],['국세|세무서|지방세|부가세|원천세','세금','out'],['카드','카드대금','out'],['이자|대출','금융비용',''],['사방넷|카페24|수수료','지급수수료','out']];
@@ -1417,7 +1419,10 @@ function stCovered(){
   var span={}, since={};
   ((SALES&&SALES.real)||[]).forEach(function(x){ var k=x.corp+'|'+x.pf;
     if(x.from) (span[k]||(span[k]=[])).push([x.from,x.to||x.from]); else if(x.day&&(!since[k]||x.day<since[k])) since[k]=x.day; });
-  return function(corp,pf,d,pd){ var k=corp+'|'+pf; return (span[k]||[]).some(function(p){ return d>=p[0]&&d<=p[1]; })||!!(since[k]&&pd&&pd>=since[k]); };
+  var f=function(corp,pf,d,pd){ var k=corp+'|'+pf; return (span[k]||[]).some(function(p){ return d>=p[0]&&d<=p[1]; })||!!(since[k]&&pd&&pd>=since[k]); };
+  // 실제 정산이 끝난 판매기간 뒤의 매출 = 아직 다음 정산 차례 (퀸잇처럼 월 1회 정산하는 채널이 미리 미입금으로 뜨지 않게)
+  f.next=function(corp,pf,d){ var L=span[corp+'|'+pf]; return !!L&&L.every(function(p){ return d>p[1]; }); };
+  return f;
 }
 function stCalc(){
   var C=SALES.cols, ix=function(k){ return C.indexOf(k); };
@@ -1445,7 +1450,7 @@ function stCalc(){
       if(g.st) return;
       if(g.unpaid<=0&&!g.real){ g.st='확인완료'; return; }
       var rx=stRx(stKwFor(g.pf)), need=stNeed(g);
-      if(g.payDay&&rx){
+      if(g.payDay&&rx&&(g.real||!ST_ROLL.test(g.pf))){
         var tol=exact?Math.max(1000,need*0.001):need*0.03;
         var diff=function(t){ return Math.abs(t['in']-need); };
         var hit=bank.filter(function(t){
@@ -1457,15 +1462,23 @@ function stCalc(){
         })[0];
         if(hit){ hit.used=true; g.bank=hit; g.st=g.unpaid<=0?'확인완료':exact?'통장일치':'금액 다름'; return; }
       }
-      if(!exact) g.st=g.unpaid<=0?'확인완료':!g.payDay?'예정일없음':g.payDay>td?'예정':!seen(g)?'확인 전':!rx?'키워드없음':stDd(td,g.payDay)<=1?'확인중':'미입금';
+      if(!exact) g.st=g.unpaid<=0?'확인완료':!g.payDay?'예정일없음':g.payDay>td||(!g.real&&cov.next(g.corp,g.pf,g.from))?'예정':!seen(g)?'확인 전':!rx?'키워드없음':stDd(td,g.payDay)<=1?'확인중':'미입금';
     });
+  });
+  var pool={};
+  gs.forEach(function(g){
+    if(g.real||!ST_ROLL.test(g.pf)||(g.st!=='미입금'&&g.st!=='확인중')) return;
+    var kw=stKwFor(g.pf), k=g.corp+'|'+kw, rx=stRx(kw), P=pool[k];
+    if(!P){ P=pool[k]={left:0,tx:bank.filter(function(t){ return !t.used&&t['in']>0&&t.ent===g.corp&&t.date>=ST.ym+'-01'&&t.date<=rg.end&&rx.test(t.memo); })}; P.left=P.tx.reduce(function(a,t){ return a+t['in']; },0); }
+    if(P.left<g.unpaid*0.97){ P.left=0; return; }   // 뒤 날짜가 먼저 채워지지 않게 여기서 멈춤
+    P.left=Math.max(0,P.left-g.unpaid); g.st='합계일치'; P.tx.forEach(function(t){ t.used=true; });
   });
   var bm=bank.filter(function(t){ return t.date>=ST.ym+'-01'&&t.date<=rg.end&&(ST.corp==='전체'||t.ent===ST.corp); });
   var unk=bm.filter(function(t){ return t['in']>0&&!t.used&&t.cat2==='플랫폼정산'; });
   return {gs:gs, bank:bm, unk:unk};
 }
 function stNeed(g){ return g.unpaid>0?g.unpaid:g.settle; }
-function stPill(s){ var c={'확인완료':'g','통장일치':'b','금액 다름':'a','미입금':'r','키워드없음':'a','확인중':'','확인 전':'','예정':'','예정일없음':''}[s]||''; return '<span class="pill '+c+'">'+esc(s)+'</span>'; }
+function stPill(s){ var c={'확인완료':'g','통장일치':'b','합계일치':'b','금액 다름':'a','미입금':'r','키워드없음':'a','확인중':'','확인 전':'','예정':'','예정일없음':''}[s]||''; return '<span class="pill '+c+'">'+esc(s)+'</span>'; }
 function stConfirm(list, btn){
   if(!isOwner()||!list.length) return;
   if(btn){ btn.disabled=true; }
@@ -1495,7 +1508,7 @@ function stCalData(R){
     if(r[jL]||!pd||pd.slice(0,7)!==ST.ym||!(key in st)) return;
     if(cov(r[jC],r[jP],d,pd)) return;
     var g=E[key]||(E[key]={day:pd,corp:r[jC],pf:r[jP],amt:0,from:d,to:d,st:st[key]}); g.amt+=+r[jS]||0; if(d<g.from) g.from=d; if(d>g.to) g.to=d; });
-  Object.keys(E).forEach(function(k){ var g=E[k]; if(!(g.amt>0)) return; g.sub='매출일 '+g.from.slice(5)+(g.to!==g.from?'~'+g.to.slice(5):''); g.done=g.st==='확인완료'||g.st==='통장일치'; g.late=g.st==='미입금'||g.st==='키워드없음'; L.push(g); });
+  Object.keys(E).forEach(function(k){ var g=E[k]; if(!(g.amt>0)) return; g.sub='매출일 '+g.from.slice(5)+(g.to!==g.from?'~'+g.to.slice(5):''); g.done=g.st==='확인완료'||g.st==='통장일치'||g.st==='합계일치'; g.late=g.st==='미입금'||g.st==='키워드없음'; L.push(g); });
   return {L:L, und:und, at:at};
 }
 function stCalHtml(R){
@@ -1528,13 +1541,13 @@ function stDraw(){
   if(!SALES||!SALES.cols||SALES.cols.indexOf('payDay')<0){ el.innerHTML='<div class="card"><div class="empty">매출판에서 입금예정일을 받지 못했어요 (총괄 계정으로 로그인했는지 확인)</div></div>'; return; }
   var R=stCalc(), td=today(), sum=function(L,f){ return L.reduce(function(a,x){ return a+(+f(x)||0); },0); };
   var due=R.gs.filter(function(g){ return g.payDay&&g.payDay<=td; });
-  var tot=sum(R.gs,function(g){ return g.settle; }), paid=sum(R.gs,function(g){ return g.paid; });
+  var tot=sum(R.gs,function(g){ return g.settle; }), okNow=function(g){ return g.st==='통장일치'||g.st==='합계일치'; }, paid=sum(R.gs,function(g){ return g.paid+(okNow(g)?g.unpaid:0); });
   var miss=R.gs.filter(function(g){ return g.st==='미입금'||g.st==='키워드없음'; }), missAmt=sum(miss,function(g){ return g.unpaid; });
   var wait=R.gs.filter(function(g){ return g.st==='확인 전'; }), waitAmt=sum(wait,function(g){ return g.unpaid; });
   var und=(SALES.real||[]).filter(function(x){ return !x.day&&x.st!=='지급완료'&&(ST.corp==='전체'||x.corp===ST.corp); }), undAmt=sum(und,function(x){ return x.amt; });
   var ready=R.gs.filter(function(g){ return g.st==='통장일치'&&!g.real; });   // 실제 정산 줄은 매출판 묶음과 1:1이 아니라 일괄 입금확인에서 뺌
   var plan=R.gs.filter(function(g){ return g.st==='예정'; });
-  var dueAmt=sum(due,function(g){ return g.settle; }), rate=dueAmt?Math.round(sum(due,function(g){ return g.paid+(g.unpaid>0&&g.bank?g.bank['in']:0); })/dueAmt*1000)/10:0;
+  var dueAmt=sum(due,function(g){ return g.settle; }), rate=dueAmt?Math.round(sum(due,function(g){ return g.paid+(okNow(g)?g.unpaid:0); })/dueAmt*1000)/10:0;
   var h='<div class="grid g4">'+
     '<div class="kpi"><div class="k"><i class="ti ti-wallet"></i>이달 정산 예정</div><div class="v num">'+salesMan(tot)+'</div><div class="sm">입금예정일 기준 · '+won(R.gs.length)+'묶음</div></div>'+
     '<div class="kpi"><div class="k"><i class="ti ti-circle-check"></i>입금 확인</div><div class="v num">'+salesMan(paid)+'</div><div class="sm">지급일 지난 정산 '+rate+'% 맞음</div></div>'+
@@ -1542,11 +1555,11 @@ function stDraw(){
     '<div class="kpi"><div class="k"><i class="ti ti-calendar-time"></i>앞으로 들어올 돈</div><div class="v num">'+salesMan(sum(plan,function(g){ return g.settle; }))+'</div><div class="sm">'+won(plan.length)+'묶음'+(undAmt?'<br>지급일 미정 '+salesMan(undAmt)+' 별도':'')+'</div></div></div>';
   h+='<div class="seg" id="sttab" style="margin:16px 0 12px">'+[['match','입금 대사'],['cal','달력'],['bank','통장 내역'],['pl','이달 손익']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div>';
   if(ST.tab==='match'){
-    var L=R.gs.filter(function(g){ return !ST.f||g.st===ST.f; }).filter(function(g){ return ST.f==='확인완료'||g.st!=='확인완료'; });
+    var L=R.gs.filter(function(g){ return !ST.f||g.st===ST.f; }).filter(function(g){ return ST.f||(g.st!=='확인완료'&&g.st!=='합계일치'); });
     var cnt={}; R.gs.forEach(function(g){ cnt[g.st]=(cnt[g.st]||0)+1; });
     h+='<div class="card">'+
       (ready.length?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:12px;border-radius:12px;background:var(--bg)"><span>통장 입금과 금액이 맞는 정산 <b>'+won(ready.length)+'묶음 · '+won(sum(ready,function(g){ return g.unpaid; }))+'원</b></span><button class="btn pri sm" id="stall"><i class="ti ti-checks"></i>모두 입금확인</button></div>':'')+
-      '<div class="seg" id="stf" style="margin-bottom:10px">'+[['','처리할 것'],['통장일치','통장일치'],['금액 다름','금액 다름'],['미입금','미입금'],['예정','예정'],['확인완료','완료']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.f===t[0]?'on':'')+'">'+t[1]+(t[0]&&cnt[t[0]]?' '+cnt[t[0]]:'')+'</button>'; }).join('')+'</div>'+
+      '<div class="seg" id="stf" style="margin-bottom:10px">'+[['','처리할 것'],['통장일치','통장일치'],['합계일치','합계일치'],['금액 다름','금액 다름'],['미입금','미입금'],['예정','예정'],['확인완료','완료']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.f===t[0]?'on':'')+'">'+t[1]+(t[0]&&cnt[t[0]]?' '+cnt[t[0]]:'')+'</button>'; }).join('')+'</div>'+
       '<p class="sm" style="margin:0 0 8px">총 '+won(L.length)+'개</p>'+
       (L.length?'<div class="tblwrap pconly"><table class="tbl"><thead><tr><th>입금예정일</th><th>플랫폼</th><th class="r">매출</th><th class="r">정산 예정</th><th>통장 입금</th><th class="r">차액</th><th>상태</th><th></th></tr></thead><tbody>'+
         L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank, df=b?b['in']-stNeed(g):0; return '<tr><td class="num">'+esc(g.payDay||'—')+'</td><td><b>'+esc(g.pf)+'</b> <span class="sm">'+esc(g.corp)+(g.real?' · 실제 정산':'')+(g.from?' · 매출일 '+esc(g.from.slice(5))+(g.to!==g.from?'~'+esc(g.to.slice(5)):''):'')+'</span></td><td class="r num">'+(g.real?'':won(g.amt))+'</td><td class="r num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b></td><td>'+(b?'<span class="num">'+won(b['in'])+'</span> <span class="sm">'+esc(b.date.slice(5))+' · '+esc(b.memo)+'</span>':'')+'</td><td class="r num"'+(df?' style="color:var(--red)"':'')+'>'+(df?won(df):'')+'</td><td>'+stPill(g.st)+'</td><td>'+(b&&!g.real?'<button class="btn sm" data-stok="'+i+'">입금확인</button>':'')+'</td></tr>'; }).join('')+'</tbody></table></div>'+
@@ -1554,7 +1567,7 @@ function stDraw(){
        :'<div class="empty">'+(ST.f?'해당 정산이 없어요':'처리할 정산이 없어요')+'</div>')+
       '<div class="sm" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);line-height:1.7;word-break:keep-all">'+
         '<p style="margin:0 0 6px">「실제 정산」은 판매자센터나 거래처에서 확인한 금액, 나머지는 매출판 추정 금액이에요.</p>'+
-        '<ul style="margin:0 0 10px;padding-left:18px"><li><b>통장일치</b> 예정일 하루 전부터 4일 뒤까지 같은 금액이 들어옴</li><li><b>금액 다름</b> 들어왔는데 3% 안에서 차이 남</li><li><b>미입금</b> 예정일이 지났는데 통장에 없음</li><li><b>확인 전</b> 그날 통장 내역이 아직 안 올라옴</li><li><b>키워드없음</b> 통장에 찍히는 이름이 등록되지 않음</li></ul>'+
+        '<ul style="margin:0 0 10px;padding-left:18px"><li><b>통장일치</b> 예정일 하루 전부터 4일 뒤까지 같은 금액이 들어옴</li><li><b>합계일치</b> 스마트스토어·크로켓처럼 섞여 들어오는 채널을 이달 입금 합계로 확인</li><li><b>금액 다름</b> 들어왔는데 3% 안에서 차이 남</li><li><b>미입금</b> 예정일이 지났는데 통장에 없음</li><li><b>확인 전</b> 그날 통장 내역이 아직 안 올라옴</li><li><b>키워드없음</b> 통장에 찍히는 이름이 등록되지 않음</li></ul>'+
         '<a href="#" id="stkw" style="white-space:nowrap">플랫폼 ↔ 통장 키워드</a></div></div>';
     if(R.unk.length) h+='<div class="card" style="margin-top:16px"><h2>정산과 안 맞는 플랫폼 입금 <small>총 '+won(R.unk.length)+'건</small></h2><div class="mclist">'+R.unk.slice(0,60).map(function(t){ return '<div class="mcrow"><div class="t"><b>'+esc(t.memo)+'</b><span class="num"><b>'+won(t['in'])+'</b>원</span></div><div class="s"><span>'+esc(t.date)+' '+esc(t.time)+'</span><span>'+esc(t.ent)+' · '+esc(t.acct)+'</span></div></div>'; }).join('')+'</div><p class="sm" style="margin:8px 0 0">여러 날 정산이 합쳐 들어왔거나 입금예정일이 실제와 다른 경우예요.</p></div>';
   } else if(ST.tab==='cal'){

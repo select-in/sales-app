@@ -51,7 +51,15 @@ ctx.ST.bank=[...span,{date:day,ent:corp,memo:'에이블리',in:850000}]; assert.
 ctx.SALES.real=real('지급완료');   // 이미 지급완료여도 통장 거래는 짝지어 「안 맞는 입금」에 다시 뜨지 않음
 assert.equal(ctx.stCalc().unk.length,0);
 ctx.ST.cal='pay'; assert.equal(ctx.stCalData(ctx.stCalc()).L.reduce((n,g)=>n+g.amt,0),1150000);
+ctx.SALES.rows=[ab('2026-12-03',300000,'2026-12-15')]; ctx.ST.bank=span;   // 다음 정산 차례 매출은 추정일이 지나도 미입금 아님
+assert.equal(view()[1][2],'예정');
 delete ctx.SALES.real;
+// 섞여 들어오는 채널은 이달 입금 합계로 오래된 정산부터 채우고, 모자라면 그 뒤는 미입금
+const ck=(a,pd)=>[pd,corp,'크로켓',a,pd];
+ctx.SALES.rows=[ck(100000,'2026-12-05'),ck(200000,'2026-12-08'),ck(300000,'2026-12-12'),ck(1000,'2026-12-14')];
+ctx.ST.bank=[...span,{date:'2026-12-11',ent:corp,memo:'크로켓정산',in:310000}];
+assert.deepEqual(view().map(x=>x[2]),['합계일치','합계일치','미입금','미입금']);
+assert.equal(ctx.stCalc().unk.length,0);
 const sheets={안내:[[],[],[],[]],우리:[['거래일시','출금금액','입금금액','적요','기재내용'],[new Date(2026,11,10,23,59),0,'1,000','이체','크림']]};
 const [tx]=ctx.stParse({read:()=>({SheetNames:Object.keys(sheets),Sheets:sheets}),utils:{sheet_to_json:s=>s}},[]);
 assert.deepEqual([tx.date,tx.time,tx.in,tx.memo],[day,'23:59',1000,'이체 크림']);
