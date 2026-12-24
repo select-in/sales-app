@@ -369,6 +369,13 @@ textarea.inp{height:auto;min-height:96px;padding:10px 12px;resize:vertical;line-
 .arnv{display:grid;grid-template-columns:120px 1fr 1fr;gap:8px;align-items:center;margin-bottom:8px}
 @media (max-width:900px){.arnv{grid-template-columns:1fr}}
 .moonly{display:none}
+.stleg{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:12px;line-height:1.5;color:var(--mute)}
+.stleg li{display:flex;align-items:baseline;gap:6px;min-width:0}
+.stleg i{flex:0 0 8px;height:8px;border-radius:50%}
+.stleg b{flex:0 0 auto;font-weight:600;color:var(--sub)}
+.stleg span{min-width:0;word-break:keep-all}
+#stbox p.sm,#stbox .kpi .sm,#stbox .stcalg div.sm,#stbox .card>div.sm{font-size:12px;line-height:1.6;color:var(--mute);word-break:keep-all}
+#stbox p.sm b{color:var(--ink)}
 .stcalg{grid-template-columns:minmax(0,2.3fr) minmax(0,1fr);align-items:start}
 .stday{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;min-height:100px;padding:6px 5px}
 .stch{display:block;margin-top:5px;text-align:left}
@@ -376,7 +383,7 @@ textarea.inp{height:auto;min-height:96px;padding:10px 12px;resize:vertical;line-
 .stch i em{font-style:normal;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .stch i.r{color:var(--accent)}.stch i.l{color:var(--red)}.stch i.d{opacity:.5}
 .stch small{display:block;font-size:10.5px;opacity:.6}
-@media (max-width:900px){.stcalg{grid-template-columns:minmax(0,1fr)}.stday{min-height:58px;padding:5px 3px}.stch{display:none}}
+@media (max-width:900px){.stleg{grid-template-columns:1fr}.stcalg{grid-template-columns:minmax(0,1fr)}.stday{min-height:58px;padding:5px 3px}.stch{display:none}}
 @media (max-width:900px){.moonly{display:block}}
 .mbars{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .mbars h3{margin:0 0 8px;font-size:14px}
@@ -1567,7 +1574,7 @@ function stCalHtml(R){
   var row=function(g){ return '<div class="mcrow"><div class="t"><b>'+esc(g.pf)+'</b><span class="num"><b>'+won(Math.round(g.amt))+'</b>원</span></div><div class="s"><span>'+esc(g.corp)+'</span>'+(g.sub?'<span>'+esc(g.sub)+'</span>':'')+(sale?'':g.real?'<span class="pill '+(g.done?'g':'b')+'">'+esc(g.st)+'</span>'+(g.note?'<span>'+esc(g.note)+'</span>':''):stPill(g.st)+'<span>추정일</span>')+'</div></div>'; };
   return '<div style="margin:12px 0"><div class="seg" id="stcal">'+[['pay','정산'],['sale','매출']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+((ST.cal||'pay')===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div></div>'+
     '<div class="grid stcalg"><div class="card"><h2>'+(sale?'매출':'정산')+' 달력 <small>'+esc(ST.corp)+' · 단위 만원</small></h2><p class="sm" style="margin:0 0 8px">이달 합계 <b class="num">'+won(Math.round(tot))+'</b>원</p><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">'+c+'</div>'+
-    '<p class="sm" style="margin:10px 0 0">'+(sale?'매출판 매출일 기준이에요.':'초록 = 판매자센터에서 읽은 실제 정산일 · 검정 = 추정일 · 빨강 = 예정일이 지났는데 통장에서 확인 안 됨 · 흐림 = 지급·입금 확인.'+(X.at?' 판매자센터 수집 '+esc(X.at):''))+'</p></div>'+
+    (sale?'<p class="sm" style="margin:12px 0 0">매출판 매출일 기준이에요.</p>':'<ul class="stleg">'+[['var(--accent)','실제 정산일','판매자센터·거래처에서 확인'],['var(--ink)','추정일','매출판 기준 계산'],['var(--red)','미확인','예정일 지났는데 통장에 없음'],['var(--line2)','완료','지급·입금 확인']].map(function(x){ return '<li><i style="background:'+x[0]+'"></i><b>'+x[1]+'</b><span>'+x[2]+'</span></li>'; }).join('')+'</ul>'+(X.at?'<p class="sm" style="margin:8px 0 0">판매자센터 수집 '+esc(X.at)+'</p>':''))+'</div>'+
     '<div><div class="card"><h2>'+(+ST.day.slice(5,7))+'월 '+(+ST.day.slice(8))+'일 <small>총 '+won(L.length)+'개'+(S1?' · '+won(Math.round(S1.t))+'원':'')+'</small></h2>'+
     (open.length?'<div class="mclist">'+open.map(row).join('')+'</div>':fin.length?'':'<div class="empty">'+(sale?'이날 매출이 없어요':'이날 정산 예정이 없어요')+'</div>')+
     (fin.length?'<details style="margin-top:8px"><summary class="sm" style="cursor:pointer">지급·입금 완료 보기 · 총 '+won(fin.length)+'개 · '+won(Math.round(fin.reduce(function(a,g){ return a+g.amt; },0)))+'원</summary><div class="mclist">'+fin.map(row).join('')+'</div></details>':'')+'</div>'+
