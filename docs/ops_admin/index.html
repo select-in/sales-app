@@ -1412,29 +1412,42 @@ function stBankLoad(force){
   if(!force&&ST.bank&&ST.bankKey===key) return Promise.resolve(ST.bank);
   return api('bank_list',{from:rg.a,to:rg.b}).then(function(j){ var C=j.cols||[]; ST.bank=(j.rows||[]).map(function(r){ var o={}; C.forEach(function(k,i){ o[k]=r[i]; }); return o; }); ST.bankKey=key; return ST.bank; });
 }
+/* 실제 정산(OPS DB 「정산일정」)이 있는 매출인지 — 있으면 매출판 추정은 빼고 실제 금액으로 봄. 판매기간이 없는 채널(크림)은 첫 실제 지급일 이후 추정을 뺌 */
+function stCovered(){
+  var span={}, since={};
+  ((SALES&&SALES.real)||[]).forEach(function(x){ var k=x.corp+'|'+x.pf;
+    if(x.from) (span[k]||(span[k]=[])).push([x.from,x.to||x.from]); else if(x.day&&(!since[k]||x.day<since[k])) since[k]=x.day; });
+  return function(corp,pf,d,pd){ var k=corp+'|'+pf; return (span[k]||[]).some(function(p){ return d>=p[0]&&d<=p[1]; })||!!(since[k]&&pd&&pd>=since[k]); };
+}
 function stCalc(){
   var C=SALES.cols, ix=function(k){ return C.indexOf(k); };
   var iD=ix('date'),iC=ix('corp'),iP=ix('platform'),iA=ix('amt'),iS=ix('settle'),iPD=ix('payDay'),iPa=ix('paid'),iL=ix('live');
-  var rg=stRange(), td=today(), G={};
+  var rg=stRange(), td=today(), G={}, cov=stCovered();
   SALES.rows.forEach(function(r){
     if(r[iL]) return;
     var pd=r[iPD]||'', inM=pd?pd.slice(0,7)===ST.ym:String(r[iD]).slice(0,7)===ST.ym; if(!inM) return;
     if(ST.corp!=='전체'&&r[iC]!==ST.corp) return;
+    if(cov(r[iC],r[iP],String(r[iD]),pd)) return;
     var k=JSON.stringify([pd,r[iC],r[iP]]), g=G[k]||(G[k]={payDay:pd,corp:r[iC],pf:r[iP],amt:0,settle:0,paid:0,unpaid:0,from:r[iD],to:r[iD]});
     var s=+r[iS]||0; g.amt+=+r[iA]||0; g.settle+=s; if(r[iPa]) g.paid+=s; else g.unpaid+=s;
     if(r[iD]<g.from) g.from=r[iD]; if(r[iD]>g.to) g.to=r[iD];
   });
   var bank=(ST.bank||[]).map(function(t){ return Object.assign({},t,{cat2:stCat(t),used:!!t.match}); });
-  var gs=Object.keys(G).map(function(k){ return G[k]; }).filter(function(g){ return g.settle>0; }).sort(function(a,b){ return (a.payDay||'9')<(b.payDay||'9')?-1:(a.payDay||'9')>(b.payDay||'9')?1:b.settle-a.settle; });
+  var real=(SALES.real||[]).filter(function(x){ return x.day&&x.day.slice(0,7)===ST.ym&&x.amt>0&&(ST.corp==='전체'||x.corp===ST.corp); }).map(function(x){ var done=x.st==='지급완료';
+    return {payDay:x.day,corp:x.corp,pf:x.pf,amt:0,settle:x.amt,paid:done?x.amt:0,unpaid:done?0:x.amt,from:x.from||'',to:x.to||x.from||'',real:1}; });
+  // 통장 내역이 그 날짜까지 올라와 있는지 (없으면 「미입금」이 아니라 「확인 전」)
+  var br={}; (ST.bank||[]).forEach(function(t){ var b=br[t.ent]||(br[t.ent]=[t.date,t.date]); if(t.date<b[0]) b[0]=t.date; if(t.date>b[1]) b[1]=t.date; });
+  var seen=function(g){ var b=br[g.corp]; return !!b&&b[0]<=g.payDay&&b[1]>=g.payDay; };
+  var gs=Object.keys(G).map(function(k){ return G[k]; }).concat(real).filter(function(g){ return g.settle>0; }).sort(function(a,b){ return (a.payDay||'9')<(b.payDay||'9')?-1:(a.payDay||'9')>(b.payDay||'9')?1:b.settle-a.settle; });
   // 먼저 모든 묶음의 통장일치를 찾고 남은 거래에서만 금액 차이를 확인
   [true,false].forEach(function(exact){
     gs.forEach(function(g){
       if(g.st) return;
-      if(g.unpaid<=0){ g.st='확인완료'; return; }
-      var rx=stRx(stKwFor(g.pf));
+      if(g.unpaid<=0&&!g.real){ g.st='확인완료'; return; }
+      var rx=stRx(stKwFor(g.pf)), need=stNeed(g);
       if(g.payDay&&rx){
-        var tol=exact?Math.max(1000,g.unpaid*0.001):g.unpaid*0.03;
-        var diff=function(t){ return Math.abs(t['in']-g.unpaid); };
+        var tol=exact?Math.max(1000,need*0.001):need*0.03;
+        var diff=function(t){ return Math.abs(t['in']-need); };
         var hit=bank.filter(function(t){
           var d=stDd(t.date,g.payDay);
           return !t.used&&t['in']>0&&t.ent===g.corp&&d>=-1&&d<=4&&diff(t)<=tol&&rx.test(t.memo);
@@ -1442,16 +1455,17 @@ function stCalc(){
           var near=Math.abs(stDd(a.date,g.payDay))-Math.abs(stDd(b.date,g.payDay));
           return exact?near||diff(a)-diff(b):diff(a)-diff(b)||near;
         })[0];
-        if(hit){ hit.used=true; g.bank=hit; g.st=exact?'통장일치':'금액 다름'; return; }
+        if(hit){ hit.used=true; g.bank=hit; g.st=g.unpaid<=0?'확인완료':exact?'통장일치':'금액 다름'; return; }
       }
-      if(!exact) g.st=!g.payDay?'예정일없음':g.payDay>td?'예정':!rx?'키워드없음':stDd(td,g.payDay)<=1?'확인중':'미입금';
+      if(!exact) g.st=g.unpaid<=0?'확인완료':!g.payDay?'예정일없음':g.payDay>td?'예정':!seen(g)?'확인 전':!rx?'키워드없음':stDd(td,g.payDay)<=1?'확인중':'미입금';
     });
   });
   var bm=bank.filter(function(t){ return t.date>=ST.ym+'-01'&&t.date<=rg.end&&(ST.corp==='전체'||t.ent===ST.corp); });
   var unk=bm.filter(function(t){ return t['in']>0&&!t.used&&t.cat2==='플랫폼정산'; });
   return {gs:gs, bank:bm, unk:unk};
 }
-function stPill(s){ var c={'확인완료':'g','통장일치':'b','금액 다름':'a','미입금':'r','키워드없음':'a','확인중':'','예정':'','예정일없음':''}[s]||''; return '<span class="pill '+c+'">'+esc(s)+'</span>'; }
+function stNeed(g){ return g.unpaid>0?g.unpaid:g.settle; }
+function stPill(s){ var c={'확인완료':'g','통장일치':'b','금액 다름':'a','미입금':'r','키워드없음':'a','확인중':'','확인 전':'','예정':'','예정일없음':''}[s]||''; return '<span class="pill '+c+'">'+esc(s)+'</span>'; }
 function stConfirm(list, btn){
   if(!isOwner()||!list.length) return;
   if(btn){ btn.disabled=true; }
@@ -1469,18 +1483,17 @@ function stCalData(R){
     Object.keys(G).forEach(function(k){ var g=G[k]; if(!g.amt) return; g.sub=g.cnt?won(g.cnt)+'건':''; L.push(g); });
     return {L:L, und:und, at:''};
   }
-  var real=(SALES.real||[]), at='', span={}, since={};
-  real.forEach(function(x){ var k=x.corp+'|'+x.pf, done=x.st==='지급완료'; if(x.at>at) at=x.at;
-    if(x.from) (span[k]||(span[k]=[])).push([x.from,x.to||x.from]); else if(x.day&&(!since[k]||x.day<since[k])) since[k]=x.day;
+  var real=(SALES.real||[]), at='', cov=stCovered();
+  real.forEach(function(x){ var done=x.st==='지급완료'; if(x.at>at) at=x.at;
     if(!okCorp(x.corp)) return;
     var o={day:x.day,corp:x.corp,pf:x.pf,amt:x.amt,sub:x.from?(x.to&&x.to!==x.from?x.from.slice(5)+'~'+x.to.slice(5):x.from.slice(5))+' 판매분':'',real:1,st:x.st||'예정',done:done,note:/추정/.test(x.note||'')?'지급일 추정':''};
     if(!x.day){ if(!done) und.push(o); } else if(x.day.slice(0,7)===ST.ym) L.push(o); });
-  // 두 번 세지 않기: 실제 정산의 대상 판매기간에 든 매출은 추정에서 뺌. 판매기간이 없는 채널(크림)만 첫 실제 지급일 이후 추정을 뺌
+  // 두 번 세지 않기: 실제 정산에 든 매출은 추정에서 뺌 (stCovered)
   var C2=SALES.cols, jD=C2.indexOf('date'), jC=C2.indexOf('corp'), jP=C2.indexOf('platform'), jS=C2.indexOf('settle'), jY=C2.indexOf('payDay'), jL=C2.indexOf('live'), E={}, st={};
-  R.gs.forEach(function(g){ st[JSON.stringify([g.payDay,g.corp,g.pf])]=g.st; });
-  SALES.rows.forEach(function(r){ var pd=r[jY]||'', d=String(r[jD]), k=r[jC]+'|'+r[jP], key=JSON.stringify([pd,r[jC],r[jP]]);
+  R.gs.forEach(function(g){ if(!g.real) st[JSON.stringify([g.payDay,g.corp,g.pf])]=g.st; });
+  SALES.rows.forEach(function(r){ var pd=r[jY]||'', d=String(r[jD]), key=JSON.stringify([pd,r[jC],r[jP]]);
     if(r[jL]||!pd||pd.slice(0,7)!==ST.ym||!(key in st)) return;
-    if((span[k]||[]).some(function(p){ return d>=p[0]&&d<=p[1]; })||(since[k]&&pd>=since[k])) return;
+    if(cov(r[jC],r[jP],d,pd)) return;
     var g=E[key]||(E[key]={day:pd,corp:r[jC],pf:r[jP],amt:0,from:d,to:d,st:st[key]}); g.amt+=+r[jS]||0; if(d<g.from) g.from=d; if(d>g.to) g.to=d; });
   Object.keys(E).forEach(function(k){ var g=E[k]; if(!(g.amt>0)) return; g.sub='매출일 '+g.from.slice(5)+(g.to!==g.from?'~'+g.to.slice(5):''); g.done=g.st==='확인완료'||g.st==='통장일치'; g.late=g.st==='미입금'||g.st==='키워드없음'; L.push(g); });
   return {L:L, und:und, at:at};
@@ -1517,14 +1530,16 @@ function stDraw(){
   var due=R.gs.filter(function(g){ return g.payDay&&g.payDay<=td; });
   var tot=sum(R.gs,function(g){ return g.settle; }), paid=sum(R.gs,function(g){ return g.paid; });
   var miss=R.gs.filter(function(g){ return g.st==='미입금'||g.st==='키워드없음'; }), missAmt=sum(miss,function(g){ return g.unpaid; });
-  var ready=R.gs.filter(function(g){ return g.st==='통장일치'; }), apx=R.gs.filter(function(g){ return g.st==='금액 다름'; });
+  var wait=R.gs.filter(function(g){ return g.st==='확인 전'; }), waitAmt=sum(wait,function(g){ return g.unpaid; });
+  var und=(SALES.real||[]).filter(function(x){ return !x.day&&x.st!=='지급완료'&&(ST.corp==='전체'||x.corp===ST.corp); }), undAmt=sum(und,function(x){ return x.amt; });
+  var ready=R.gs.filter(function(g){ return g.st==='통장일치'&&!g.real; });   // 실제 정산 줄은 매출판 묶음과 1:1이 아니라 일괄 입금확인에서 뺌
   var plan=R.gs.filter(function(g){ return g.st==='예정'; });
-  var dueAmt=sum(due,function(g){ return g.settle; }), rate=dueAmt?Math.round(sum(due,function(g){ return g.paid+(g.bank?g.bank['in']:0); })/dueAmt*1000)/10:0;
+  var dueAmt=sum(due,function(g){ return g.settle; }), rate=dueAmt?Math.round(sum(due,function(g){ return g.paid+(g.unpaid>0&&g.bank?g.bank['in']:0); })/dueAmt*1000)/10:0;
   var h='<div class="grid g4">'+
     '<div class="kpi"><div class="k"><i class="ti ti-wallet"></i>이달 정산 예정</div><div class="v num">'+salesMan(tot)+'</div><div class="sm">입금예정일 기준 · '+won(R.gs.length)+'묶음</div></div>'+
     '<div class="kpi"><div class="k"><i class="ti ti-circle-check"></i>입금 확인</div><div class="v num">'+salesMan(paid)+'</div><div class="sm">지급일 지난 정산 '+rate+'% 맞음</div></div>'+
-    '<div class="kpi"><div class="k"><i class="ti ti-alert-triangle"></i>미입금</div><div class="v num"'+(missAmt?' style="color:var(--red)"':'')+'>'+salesMan(missAmt)+'</div><div class="sm">예정일 지났는데 통장에 없음 · '+won(miss.length)+'묶음</div></div>'+
-    '<div class="kpi"><div class="k"><i class="ti ti-calendar-time"></i>앞으로 들어올 돈</div><div class="v num">'+salesMan(sum(plan,function(g){ return g.settle; }))+'</div><div class="sm">'+won(plan.length)+'묶음</div></div></div>';
+    '<div class="kpi"><div class="k"><i class="ti ti-alert-triangle"></i>미입금</div><div class="v num"'+(missAmt?' style="color:var(--red)"':'')+'>'+salesMan(missAmt)+'</div><div class="sm">'+(wait.length&&!miss.length?'통장 내역을 올려야 확인돼요':'예정일 지났는데 통장에 없음 · '+won(miss.length)+'묶음')+(wait.length?'<br>확인 전 '+salesMan(waitAmt)+' · '+won(wait.length)+'묶음':'')+'</div></div>'+
+    '<div class="kpi"><div class="k"><i class="ti ti-calendar-time"></i>앞으로 들어올 돈</div><div class="v num">'+salesMan(sum(plan,function(g){ return g.settle; }))+'</div><div class="sm">'+won(plan.length)+'묶음'+(undAmt?'<br>지급일 미정 '+salesMan(undAmt)+' 별도':'')+'</div></div></div>';
   h+='<div class="seg" id="sttab" style="margin:16px 0 12px">'+[['match','입금 대사'],['cal','달력'],['bank','통장 내역'],['pl','이달 손익']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</div>';
   if(ST.tab==='match'){
     var L=R.gs.filter(function(g){ return !ST.f||g.st===ST.f; }).filter(function(g){ return ST.f==='확인완료'||g.st!=='확인완료'; });
@@ -1534,10 +1549,13 @@ function stDraw(){
       '<div class="seg" id="stf" style="margin-bottom:10px">'+[['','처리할 것'],['통장일치','통장일치'],['금액 다름','금액 다름'],['미입금','미입금'],['예정','예정'],['확인완료','완료']].map(function(t){ return '<button data-v="'+t[0]+'" class="'+(ST.f===t[0]?'on':'')+'">'+t[1]+(t[0]&&cnt[t[0]]?' '+cnt[t[0]]:'')+'</button>'; }).join('')+'</div>'+
       '<p class="sm" style="margin:0 0 8px">총 '+won(L.length)+'개</p>'+
       (L.length?'<div class="tblwrap pconly"><table class="tbl"><thead><tr><th>입금예정일</th><th>플랫폼</th><th class="r">매출</th><th class="r">정산 예정</th><th>통장 입금</th><th class="r">차액</th><th>상태</th><th></th></tr></thead><tbody>'+
-        L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank, df=b?b['in']-g.unpaid:0; return '<tr><td class="num">'+esc(g.payDay||'—')+'</td><td><b>'+esc(g.pf)+'</b> <span class="sm">'+esc(g.corp)+' · 매출일 '+esc(g.from.slice(5))+(g.to!==g.from?'~'+esc(g.to.slice(5)):'')+'</span></td><td class="r num">'+won(g.amt)+'</td><td class="r num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b></td><td>'+(b?'<span class="num">'+won(b['in'])+'</span> <span class="sm">'+esc(b.date.slice(5))+' · '+esc(b.memo)+'</span>':'')+'</td><td class="r num"'+(df?' style="color:var(--red)"':'')+'>'+(df?won(df):'')+'</td><td>'+stPill(g.st)+'</td><td>'+(b?'<button class="btn sm" data-stok="'+i+'">입금확인</button>':'')+'</td></tr>'; }).join('')+'</tbody></table></div>'+
-        '<div class="moonly mclist">'+L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank; return '<div class="mcrow"><div class="t"><b>'+esc(g.pf)+'</b><span class="num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b>원</span></div><div class="s"><span>'+esc(g.payDay||'예정일 없음')+'</span><span>'+esc(g.corp)+'</span>'+stPill(g.st)+(b?'<span>통장 '+won(b['in'])+' · '+esc(b.date.slice(5))+'</span>':'')+'</div>'+(b?'<button class="btn sm" style="margin-top:8px" data-stok="'+i+'">입금확인</button>':'')+'</div>'; }).join('')+'</div>'
+        L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank, df=b?b['in']-stNeed(g):0; return '<tr><td class="num">'+esc(g.payDay||'—')+'</td><td><b>'+esc(g.pf)+'</b> <span class="sm">'+esc(g.corp)+(g.real?' · 실제 정산':'')+(g.from?' · 매출일 '+esc(g.from.slice(5))+(g.to!==g.from?'~'+esc(g.to.slice(5)):''):'')+'</span></td><td class="r num">'+(g.real?'':won(g.amt))+'</td><td class="r num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b></td><td>'+(b?'<span class="num">'+won(b['in'])+'</span> <span class="sm">'+esc(b.date.slice(5))+' · '+esc(b.memo)+'</span>':'')+'</td><td class="r num"'+(df?' style="color:var(--red)"':'')+'>'+(df?won(df):'')+'</td><td>'+stPill(g.st)+'</td><td>'+(b&&!g.real?'<button class="btn sm" data-stok="'+i+'">입금확인</button>':'')+'</td></tr>'; }).join('')+'</tbody></table></div>'+
+        '<div class="moonly mclist">'+L.map(function(g){ var i=R.gs.indexOf(g), b=g.bank; return '<div class="mcrow"><div class="t"><b>'+esc(g.pf)+'</b><span class="num"><b>'+won(g.unpaid>0?g.unpaid:g.settle)+'</b>원</span></div><div class="s"><span>'+esc(g.payDay||'예정일 없음')+'</span><span>'+esc(g.corp)+(g.real?' · 실제 정산':'')+'</span>'+stPill(g.st)+(b?'<span>통장 '+won(b['in'])+' · '+esc(b.date.slice(5))+'</span>':'')+'</div>'+(b&&!g.real?'<button class="btn sm" style="margin-top:8px" data-stok="'+i+'">입금확인</button>':'')+'</div>'; }).join('')+'</div>'
        :'<div class="empty">'+(ST.f?'해당 정산이 없어요':'처리할 정산이 없어요')+'</div>')+
-      '<p class="sm" style="margin:10px 0 0">정산 예정은 매출판(사방넷 API·스마트스토어 연동)에서 자동으로 와요. 통장 적요가 플랫폼 키워드와 맞고 입금예정일 −1~+4일 안에 금액이 맞으면 「통장일치」, 3% 안이면 「금액 다름」. <a href="#" id="stkw">플랫폼 ↔ 통장 키워드</a></p></div>';
+      '<div class="sm" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);line-height:1.7;word-break:keep-all">'+
+        '<p style="margin:0 0 6px">「실제 정산」은 판매자센터나 거래처에서 확인한 금액, 나머지는 매출판 추정 금액이에요.</p>'+
+        '<ul style="margin:0 0 10px;padding-left:18px"><li><b>통장일치</b> 예정일 하루 전부터 4일 뒤까지 같은 금액이 들어옴</li><li><b>금액 다름</b> 들어왔는데 3% 안에서 차이 남</li><li><b>미입금</b> 예정일이 지났는데 통장에 없음</li><li><b>확인 전</b> 그날 통장 내역이 아직 안 올라옴</li><li><b>키워드없음</b> 통장에 찍히는 이름이 등록되지 않음</li></ul>'+
+        '<a href="#" id="stkw" style="white-space:nowrap">플랫폼 ↔ 통장 키워드</a></div></div>';
     if(R.unk.length) h+='<div class="card" style="margin-top:16px"><h2>정산과 안 맞는 플랫폼 입금 <small>총 '+won(R.unk.length)+'건</small></h2><div class="mclist">'+R.unk.slice(0,60).map(function(t){ return '<div class="mcrow"><div class="t"><b>'+esc(t.memo)+'</b><span class="num"><b>'+won(t['in'])+'</b>원</span></div><div class="s"><span>'+esc(t.date)+' '+esc(t.time)+'</span><span>'+esc(t.ent)+' · '+esc(t.acct)+'</span></div></div>'; }).join('')+'</div><p class="sm" style="margin:8px 0 0">여러 날 정산이 합쳐 들어왔거나 입금예정일이 실제와 다른 경우예요.</p></div>';
   } else if(ST.tab==='cal'){
     h+=stCalHtml(R);

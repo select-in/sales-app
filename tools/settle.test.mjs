@@ -20,6 +20,7 @@ vm.runInContext(html.match(/function ymdAdd.*$/m)[0]+'\n'+html.slice(html.indexO
 const day='2026-12-10', corp='셀렉트인', me={name:'테스트'};
 ctx.ST.ym='2026-12';
 ctx.SALES={cols:['date','corp','platform','settle','payDay'],rows:[]};
+const span=[{date:'2026-12-01',ent:corp,memo:'기타',in:1},{date:'2026-12-24',ent:corp,memo:'기타',in:1}];   // 통장 내역이 이달 내내 올라와 있음
 const sale=(amount,date=day)=>[day,corp,'크림',amount,date];
 for(const [date,amt,diff,status] of [
   ['2026-12-08',100000,0,'미입금'], ['2026-12-09',100000,1000,'통장일치'],
@@ -27,12 +28,30 @@ for(const [date,amt,diff,status] of [
   [day,100000,1001,'금액 다름'], [day,100000,-3000,'금액 다름'], [day,100000,3001,'미입금']
 ]){
   ctx.SALES.rows=[sale(amt)];
-  ctx.ST.bank=[{date,ent:corp,memo:'크림',in:amt+diff}];
+  ctx.ST.bank=[...span,{date,ent:corp,memo:'크림',in:amt+diff}];
   assert.equal(ctx.stCalc().gs[0].st,status);
 }
 ctx.SALES.rows=[sale(102000),sale(100000,'2026-12-11')];
 ctx.ST.bank=[{date:day,ent:corp,memo:'크림',in:100000}];
 assert.equal(ctx.stCalc().gs[1].st,'통장일치');
+// 통장 내역이 없으면 「미입금」이 아니라 「확인 전」
+ctx.SALES.rows=[sale(100000)]; ctx.ST.bank=[];
+assert.equal(ctx.stCalc().gs[0].st,'확인 전');
+// 실제 정산(정산일정)이 있으면 그 판매기간의 추정은 빠지고 실제 금액으로 한 번만 셈
+const ab=(d,a,pd)=>[d,corp,'에이블리',a,pd];
+ctx.SALES.rows=[ab('2026-11-20',500000,'2026-12-02'),ab('2026-11-25',400000,'2026-12-07'),ab('2026-12-20',300000,'2026-12-30')];
+const real=(st,amt=850000)=>[{corp,pf:'에이블리',day,amt,from:'2026-11-16',to:'2026-11-30',st,note:'',at:''}];
+const view=()=>JSON.parse(JSON.stringify(ctx.stCalc().gs.map(g=>[g.payDay,g.settle,g.st,!!g.real])));
+ctx.SALES.real=real('지급완료');
+assert.deepEqual(view(),[[day,850000,'확인완료',true],['2026-12-30',300000,'예정',false]]);
+ctx.SALES.real=real('예정');
+assert.equal(view()[0][2],'확인 전');
+ctx.ST.bank=span; assert.equal(view()[0][2],'미입금');
+ctx.ST.bank=[...span,{date:day,ent:corp,memo:'에이블리',in:850000}]; assert.equal(view()[0][2],'통장일치');
+ctx.SALES.real=real('지급완료');   // 이미 지급완료여도 통장 거래는 짝지어 「안 맞는 입금」에 다시 뜨지 않음
+assert.equal(ctx.stCalc().unk.length,0);
+ctx.ST.cal='pay'; assert.equal(ctx.stCalData(ctx.stCalc()).L.reduce((n,g)=>n+g.amt,0),1150000);
+delete ctx.SALES.real;
 const sheets={안내:[[],[],[],[]],우리:[['거래일시','출금금액','입금금액','적요','기재내용'],[new Date(2026,11,10,23,59),0,'1,000','이체','크림']]};
 const [tx]=ctx.stParse({read:()=>({SheetNames:Object.keys(sheets),Sheets:sheets}),utils:{sheet_to_json:s=>s}},[]);
 assert.deepEqual([tx.date,tx.time,tx.in,tx.memo],[day,'23:59',1000,'이체 크림']);
