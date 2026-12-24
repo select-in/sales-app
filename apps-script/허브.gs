@@ -38,6 +38,7 @@ var HUB_TABS = {
   인스타템플릿: ['이름', '내용', '수정일', '수정자']
 };
 HUB_TABS['상품삭제보관'] = HUB_TABS['상품'].concat(['삭제일시', '삭제자']);
+HUB_TABS['정산일정'] = ['키', '법인', '채널', '지급일', '정산금액', '대상시작', '대상종료', '상태', '비고', '수집일시'];   // 채널 판매자센터에서 읽은 실제 정산일 (총괄 전용)
 HUB_TABS['통장내역'] = ['ID', '법인', '통장', '일자', '시간', '입금', '출금', '잔액', '적요', '분류', '매칭', '등록', '등록자'];   // 정산·입금 대사용 (총괄 전용)
 var HUB_P_FIELDS = ['id', 'sku', 'barcode', 'name', 'brand', 'option', 'corp', 'type', 'cost', 'price', 'stock', 'safety', 'loc', 'memo', 'updatedAt', 'updatedBy', 'sbnPrd', 'sbnSku', 'img', 'sbnStatus', 'cat', 'regStatus', 'reg', 'barPending', 'stocMng', 'vstock', 'owner', 'link', 'setDiv'];
 var HUB_TOKEN_DAYS = 90;
@@ -1055,8 +1056,25 @@ function hubSales_(me) {
   return {
     cols: ['date', 'corp', 'group', 'platform', 'cnt', 'amt', 'settle', 'profit', 'cost', 'live'].concat(admin ? ['payDay', 'paid'] : []),
     rows: rows.concat(live), today: today, liveAt: at.sabang, live: at, liveRows: live.length,
-    last: last, verify: verify, skipped: skipped, at: Utilities.formatDate(new Date(), tz, 'HH:mm')
+    last: last, verify: verify, skipped: skipped, real: admin ? hubSettleReal_(tz) : undefined, at: Utilities.formatDate(new Date(), tz, 'HH:mm')
   };
+}
+/** 채널별 실제 정산일·금액 (OPS DB 「정산일정」, 총괄 전용 · 읽기만). 탭이 없거나 못 읽어도 매출 화면은 그대로 */
+function hubSettleReal_(tz) {
+  try {
+    var sh = hubBook_().getSheetByName('정산일정');
+    if (!sh || sh.getLastRow() < 2) return [];
+    var v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues(), I = {};
+    v[0].forEach(function (c, j) { var k = String(c).trim(); if (k && !(k in I)) I[k] = j; });
+    if (I['채널'] == null || I['정산금액'] == null) return [];
+    var g = function (r, k) { return I[k] == null ? '' : r[I[k]]; };
+    return v.slice(1).filter(function (r) { return String(g(r, '채널')).trim(); }).map(function (r) {
+      var at = g(r, '수집일시');
+      return { corp: String(g(r, '법인')).trim(), pf: String(g(r, '채널')).trim(), day: hubSalesYmd_(g(r, '지급일'), tz), amt: hubNum_(g(r, '정산금액')),
+        from: hubSalesYmd_(g(r, '대상시작'), tz), to: hubSalesYmd_(g(r, '대상종료'), tz), st: String(g(r, '상태')).trim(), note: String(g(r, '비고')).trim(),
+        at: at instanceof Date ? Utilities.formatDate(at, tz, 'yyyy-MM-dd HH:mm') : String(at || '') };
+    });
+  } catch (e) { return []; }
 }
 /** 오늘 사방넷 주문 (주문일 기준) — 매출판과 같은 규칙: 취소 제외·반품/교환 재생성행 제외·설정 ③ 쇼핑몰ID→법인('제외' 빼기). 조회 전용(updateOrderStsYn N) */
 function hubSalesSbnToday_(ss, today, tz) {
