@@ -127,4 +127,7 @@ formula=false;
 assert.equal(confirm().rows,1);
 assert.ok(confirm().error); // 이미 매칭한 통장 거래
 assert.deepEqual(writes,['J2=Y']);
+// 셀렉트인하우스·모아하우스는 달력에서 스마트스토어 한 줄로 묶고 합계는 그대로 (법인은 섞지 않음)
+const mg=ctx.stStoreMerge([['셀렉트인하우스 공구',100],['모아하우스 일반',50],['크로켓',7]].map(([pf,amt])=>({day,corp,pf,amt,st:'예정'})).concat({day,corp:'겐더샵',pf:'스마트스토어',amt:3,st:'예정'}));
+assert.deepEqual(JSON.parse(JSON.stringify(mg.map(g=>[g.corp,g.pf,g.amt,g.parts?g.parts.length:0]))),[[corp,'스마트스토어',150,2],[corp,'크로켓',7,0],['겐더샵','스마트스토어',3,0]]);
 console.log('정산 대사·우리은행·통장 저장·입금확인 검증 통과');
