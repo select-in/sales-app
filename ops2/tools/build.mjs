@@ -4,6 +4,19 @@ import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath }
 const d = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), r = f => fs.readFileSync(path.join(d, f), 'utf8'), w = (f, s) => fs.writeFileSync(path.join(d, f), s);
 const c = JSON.stringify(JSON.parse(r('contract.json')), null, 1), H = '// 자동 생성 — contract.json / server/Gate.gs 를 고친 뒤 node ops2/tools/build.mjs\n';
 w('web/contract.js', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('server/Contract.gs', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('web/gate.js', H + r('server/Gate.gs'));
+// 배포에 나가는 파일은 이 목록뿐. 목록에 없는 파일이 web/에 있거나 실데이터로 보이는 내용이 있으면 만들지 않고 멈춘다
+export const PUBLIC = ['_headers', 'app.js', 'contract.js', 'core.js', 'data.js', 'gate.js', 'index.html'];
+export function checkPublic(dir) {
+  const has = fs.readdirSync(dir), odd = has.filter(f => !PUBLIC.includes(f)), none = PUBLIC.filter(f => !has.includes(f));
+  if (odd.length) throw new Error('배포 허용목록에 없는 파일: ' + odd.join(', ')); if (none.length) throw new Error('배포 파일 없음: ' + none.join(', '));
+  for (const f of PUBLIC) { const p = path.join(dir, f), t = fs.readFileSync(p, 'utf8'); if (!fs.lstatSync(p).isFile()) throw new Error('일반 파일이 아님: ' + f);
+    if (t.length > 200000) throw new Error('파일이 너무 큼(자료가 섞였을 수 있음): ' + f);
+    if (/\b1[A-Za-z0-9_-]{43}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.(com|net|kr)\b|\bncp_[a-z0-9]{4,}|"rows"\s*:\s*\[\s*\[|BEGIN [A-Z ]*PRIVATE KEY/.test(t)) throw new Error('실데이터·식별값으로 보이는 내용: ' + f); }
+}
+if (process.argv[2] === '--dist') {
+  const o = path.join(d, 'dist'); checkPublic(path.join(d, 'web')); fs.rmSync(o, { recursive: true, force: true }); fs.mkdirSync(o); for (const f of PUBLIC) fs.copyFileSync(path.join(d, 'web', f), path.join(o, f)); checkPublic(o); console.log('배포 묶음 확인: ' + PUBLIC.length + '개 파일'); process.exit(0);
+}
+if (process.argv[2] === '--check') { checkPublic(process.argv[3]); process.exit(0); }
 const [, , out, tables, books] = process.argv;
 if (out && path.resolve(out).startsWith(path.resolve(d, '..') + path.sep)) throw new Error('미리보기 묶음은 저장소 밖에 만드세요');
 if (out) { fs.mkdirSync(out, { recursive: true }); for (const f of ['index.html', 'app.js', 'core.js', 'data.js', 'gate.js', 'contract.js']) fs.copyFileSync(path.join(d, 'web', f), path.join(out, f)); if (tables) fs.copyFileSync(tables, path.join(out, 'tables.json')); if (books) fs.copyFileSync(books, path.join(out, 'books.json')); }

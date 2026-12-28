@@ -23,8 +23,9 @@ test('정산: 통장 자료 기간 밖은 「없음」이지 미입금이 아니
   const T = base({ settle: mk('settle', [settle({ 지급일: '2026-12-25', 상태: '예정' })]), bank: mk('bank', [bank()]) });
   assert.equal(C.settlements(T, '2026-12-28').rows[0].late, false); const s = C.settlements(T, T0).rows[0]; assert.equal(s.late, true); assert.equal(s.cash, '통장자료 없음');
 });
+const cfg = (d = '2026-12-28') => mk('config', [GEN, SEL].flatMap(c => [{ 키: 'krm_synced_' + c, 값: d + ' 18:00' }, { 키: 'pzn_synced_' + c, 값: d + ' 18:00' }])), GEN = '겐더샵', SEL = '셀렉트인';
 const kr = o => ({ 계정: '겐더샵', 주문번호: 'A1', 상태: '판매자 지급완료', 판매가: '50000', 주문일: '2026-11-30 1:00', 정산일: '2026-12-02 0:01', ...o });
-test('크림 매출 누락: 정산일 기준, 취소 제외', () => { const T = base({ kream: mk('kream', [kr(), kr({ 주문번호: 'A2', 상태: '취소' }), kr({ 주문번호: 'A3', 상태: '정산 대기' })]) }), g = C.resellGap(T, [], ['2026-11', '2026-12']); assert.equal(g.length, 1); assert.equal(g[0].gap, 100000); assert.equal(g[0].ym, '2026-12'); });
+test('크림 매출 누락: 정산일 기준, 취소 제외', () => { const T = base({ config: cfg(), kream: mk('kream', [kr(), kr({ 주문번호: 'A2', 상태: '취소' }), kr({ 주문번호: 'A3', 상태: '정산 대기' })]) }), g = C.resellGap(T, [], ['2026-11', '2026-12']); assert.equal(g.length, 2); assert.equal(g[0].gap, null); assert.equal(g[1].gap, 100000); assert.equal(g[1].st, '장부 누락'); });
 const ev = o => ({ '년/월': '202612', '시작일-종료일': '1201-1204', 확정구분: '정산예정', '셀러명(벤더사명)제품명(업체명)': '가셀러/나상품', 셀러명: '가셀러', ...o });
 test('공구 날짜: 해 넘김', () => { const g = C.gongu(base({ events: mk('events', [ev({ '시작일-종료일': '1229-0103', 정산일: '1/20' })]) }), T0)[0]; assert.deepEqual([g.a, g.b, g.pay, g.on], ['2026-12-29', '2027-01-03', '2027-01-20', true]); });
 test('공구 정산서 기한 14일, 취소는 알리지 않는다', () => { const A = C.alerts(base({ events: mk('events', [ev(), ev({ 확정구분: '취소' }), ev({ '시작일-종료일': '1220-1227', '셀러명(벤더사명)제품명(업체명)': '다' })]) }), T0).map(a => a.id); assert.deepEqual(A.filter(x => /^gs/.test(x)).sort(), ['gsnew', 'gs|2026-12-01~가셀러/나상품'].sort()); });
@@ -35,7 +36,7 @@ test('알림: 다시 계산해도 중복 없음 · 확인≠해결 · 원본에�
   const done = base({ events: mk('events', [ev({ 확정구분: '진행완료', 매출: '1000' })]) }), d = C.merge(C.alerts(done, T0, m.store), m.store, T0, done); assert.ok(d.solved.some(x => x.id === id));
 });
 test('알림: 확인한 뒤 더 급해지면 다시 뜬다', () => { const a = { id: 'x', lv: '검토', amt: 0, title: 't', owner: '진금영' }, s = C.ack(C.merge([a], {}, T0).store, 'x', true, 'now'), m = C.merge([{ ...a, lv: '긴급' }], s, T0); assert.equal(m.list[0].ack, ''); assert.equal(m.list[0].again, true); });
-test('담당 구분: 겐더샵 문제는 김승현, 셀렉트인은 진금영', () => { const T = base({ kream: mk('kream', [kr({ 판매가: '500000' }), kr({ 계정: '셀렉트인', 판매가: '500000' })]) }); assert.deepEqual(C.alerts(T, T0).filter(a => /^resell/.test(a.id)).map(a => a.owner).sort(), ['김승현', '진금영']); });
+test('담당 구분: 겐더샵 문제는 김승현, 셀렉트인은 진금영', () => { const T = base({ config: cfg(), kream: mk('kream', [kr({ 판매가: '500000' }), kr({ 계정: '셀렉트인', 판매가: '500000' })]) }); assert.deepEqual(C.alerts(T, T0).filter(a => /^resell/.test(a.id)).map(a => a.owner).sort(), ['김승현', '진금영']); });
 test('원본 실패는 0이 아니라 긴급 알림', () => assert.ok(C.alerts(base({ ledger: { err: '시트를 읽지 못함', tab: '일별입력' } }), T0).some(a => a.id === 'src|ledger' && a.lv === '긴급')));
 test('미수금: 입금확인 Y는 제외, 분할 약속 합계 표시', () => {
   const T = base({ ledger: mk('ledger', [led({ 채널그룹: '도소매', 쇼핑몰: '(주)가나', 정산예정액: '300' }), led({ 채널그룹: '도소매', 쇼핑몰: '다라', '입금확인(Y)': 'Y' })]), settle: mk('settle', [settle({ 키: '1', 채널: '공동구매', 비고: '(주)가나 1차', 정산금액: '100', 상태: '예정' })]) }), r = C.receivables(C.ledger(T), C.settlements(T, T0), T0);
@@ -87,7 +88,13 @@ const pair = (S, B, t = T0) => C.settlements(base({ settle: mk('settle', S.map((
 test('[4] 이름·금액이 맞고 후보가 하나뿐일 때만 입금 확인', () => { const r = pair([{}], [{}])[0]; assert.equal(r.cash, '입금 확인'); assert.equal(r.bank, 1000000); });
 test('[4] 같은 금액 정산 둘에 입금 하나: 아무 쪽도 확정하지 않는다', () => assert.deepEqual(pair([{}, {}], [{}]).map(x => x.cash), ['확인 필요', '확인 필요']));
 test('[4] 입금자 이름이 다르면 금액이 같아도 확정하지 않는다', () => { const r = pair([{}], [{ 적요: '홍길동' }])[0]; assert.equal(r.cash, '확인 필요'); assert.ok(!r.bank); });
-test('[4] 이체 수수료만큼 적으면 차이를 남기고 확인, 더 많거나 차이가 크면 확인하지 않는다', () => { assert.equal(pair([{}], [{ 입금: '999500' }])[0].cash, '입금 확인 (수수료 차이)'); assert.equal(pair([{}], [{ 입금: '1000500' }])[0].cash, '입금 미확인'); assert.equal(pair([{}], [{ 입금: '998999' }])[0].cash, '입금 미확인'); });
+test('[4] 금액이 조금이라도 다르면 수수료로 보여도 자동 확정하지 않고 후보만 남긴다', () => { const r = pair([{}], [{ 입금: '999500' }])[0]; assert.equal(r.cash, '확인 필요'); assert.equal(r.done, false); assert.equal(r.cand[0].id, 'b0'); assert.match(r.maybe, /차이 500원/); for (const x of ['1000500', '998999']) assert.equal(pair([{}], [{ 입금: x }])[0].cash, '입금 미확인'); });
+test('[4] 확정에는 통장 거래번호가 남고, 번호가 없거나 같은 번호에 내용이 다르면 확정하지 않는다', () => { assert.equal(pair([{}], [{}])[0].bankId, 'b0'); assert.equal(pair([{}], [{ ID: '' }])[0].cash, '확인 필요'); assert.equal(pair([{}], [{ ID: 'z' }, { ID: 'z', 입금: '7' }])[0].cash, '확인 필요'); });
+test('[4] 똑같은 정산 줄은 한 번만 세고, 번호는 같은데 내용이 다르거나 대상기간이 겹치면 확인 필요', () => {
+  const B = mk('bank', [bank({ ID: 'a' }), bank({ ID: 'e', 일자: '2026-12-28', 입금: '1', 적요: '기타' })]), f = S => C.settlements(base({ settle: mk('settle', S), bank: B }), T0);
+  const a = f([settle(), settle()]); assert.equal(a.rows.length, 1); assert.equal(a.dup, 1); assert.equal(a.rows[0].cash, '입금 확인'); const b = f([settle(), settle({ 정산금액: '5' })]).rows; assert.deepEqual(b.map(x => x.cash), ['확인 필요', '확인 필요']); assert.notEqual(b[0].key, b[1].key);
+  assert.equal(f([settle({ 대상시작: '2026-12-01', 대상종료: '2026-12-10' }), settle({ 키: 'm', 정산금액: '9', 대상시작: '2026-12-08', 대상종료: '2026-12-14' })]).rows[0].cash, '확인 필요');
+});
 test('[4] 정확히 맞는 짝을 먼저 정하고 남은 입금으로 수수료 차이를 본다', () => { const r = pair([{}, { 정산금액: '1,000,400' }], [{}, { 입금: '1000000', 일자: '2026-12-21', 적요: '개인' }]); assert.equal(r[0].cash, '입금 확인'); assert.notEqual(r[1].bank, 1000000); });
 test('[4] 같은 통장 행이 두 번 올라와도 한 번만 센다. 다른 법인 통장은 쓰지 않는다', () => { const T = base({ settle: mk('settle', [settle()]), bank: mk('bank', [bank({ ID: 'x' }), bank({ ID: 'x' }), bank({ ID: 'y', 법인: '겐더샵' })]) }); assert.equal(C.settlements(T, T0).rows[0].cash, '입금 확인'); });
 test('[4] 지급일에서 너무 떨어진 입금은 연결하지 않는다', () => assert.equal(pair([{ 지급일: '2026-12-10' }], [{ 일자: '2026-12-28' }, { 일자: '2026-12-05', 입금: '5' }])[0].cash, '입금 미확인'));
@@ -111,7 +118,7 @@ test('[6] 오늘이 입금예정일이면 앞으로 들어올 돈에 포함, 지
 test('[6] 정산일정에 아직 없는 포이즌 거래도 앞으로 들어올 돈에 들어간다', () => { const T = base({ poizon: mk('poizon', [{ 계정: '셀렉트인', 주문번호: 'p', 상태: '거래 성공', 판매가: '100', 정산액: '90', 주문일: '2026-12-27' }]) }); assert.equal(C.estFuture(T, [], C.settlements(T, T0), T0).amt, 90); });
 
 /* 7. 알림 자동 해결 */
-const gapT = o => base({ ledger: mk('ledger', daily('2026-10-01', 80)), kream: mk('kream', [kr({ 계정: '셀렉트인', 판매가: '500000' })]), ...o });
+const gapT = o => base({ config: cfg(), ledger: mk('ledger', daily('2026-10-01', 80)), kream: mk('kream', [kr({ 계정: '셀렉트인', 판매가: '500000' })]), ...o });
 test('[7] 달이 두 번 바뀌어도 고치지 않은 지난달 누락은 해결되지 않는다', () => { const a = run(gapT()); assert.ok(ids(a).includes('resell|2026-12|셀렉트인')); const b = run(gapT(), a.store, '2027-02-03'); assert.ok(ids(b).includes('resell|2026-12|셀렉트인')); assert.equal(b.solved.length, 0); });
 test('[7] 장부에 금액이 실제로 들어오면 그때 해결', () => { const a = run(gapT()), T = gapT(); T.ledger = mk('ledger', [...daily('2026-10-01', 80), led({ 채널그룹: '리셀', '플랫폼(자동)': '크림', 매출액: '500,000' })]); assert.ok(run(T, a.store).solved.some(x => x.id === 'resell|2026-12|셀렉트인')); });
 test('[7] 판매 원본 행이 사라져서 차이가 없어진 것은 해결이 아니라 보류', () => { const a = run(gapT()), b = run(gapT({ kream: mk('kream', [kr({ 계정: '셀렉트인', 상태: '취소' })]) }), a.store); assert.ok(b.held.some(x => x.id === 'resell|2026-12|셀렉트인')); assert.equal(b.solved.length, 0); });
@@ -145,3 +152,50 @@ test('[8] 계정별: 수집을 마친 0원만 「실제 0원」', () => {
 test('[8] 매일 채워지는 표가 0행이면 0원이 아니라 실패', () => { for (const id of ['ledger', 'settle', 'config', 'sbn', 'kream', 'poizon', 'events', 'products', 'bank']) assert.throws(() => mk(id, []), /비어 있음/, id); });
 test('[8] 수식 오류 칸은 세어서 알린다', () => { const T = base({ ledger: mk('ledger', [led({ 매출액: '#N/A' })]) }); assert.equal(T.ledger.cellErr, 1); assert.ok(ids(run(T)).includes('cell|ledger')); });
 test('[8] 동기화 기록이 아예 없으면 정상으로 넘기지 않는다', () => assert.ok(ids(run(base({ config: mk('config', [{ 키: 'x', 값: '1' }]) }))).includes('sync|krm_synced_셀렉트인')));
+
+/* ===== 독립 검토 2차: 부분 반영 · 검산 · 비교 근거 · 계산서별 잔액 · 긴급 표시 ===== */
+test('[2] 장부가 실시간보다 건수가 적으면 「일부만 들어옴」으로 알리고, 다 들어온 것을 확인해야 해결', () => {
+  const mkT = (n, live = [td({ 건수: '5' })]) => base({ ledger: mk('ledger', n ? [led({ 날짜: '2026-12-28', 쇼핑몰ID: 'a1', 주문건수: String(n), 매출액: '5,000' })] : [led({ 날짜: '2026-12-27' })]), today: mk('today', live) }), a = run(mkT(2)), id = 'bookpart|2026-12-28|사방넷|셀렉트인|가몰|a1';
+  assert.ok(ids(a).includes(id)); assert.equal(V_(mkT(2)).rows.length, 0); const b = run(mkT(2, []), a.store); assert.ok(b.held.some(x => x.id === id)); assert.equal(b.solved.length, 0); assert.ok(run(mkT(5, []), b.store).solved.some(x => x.id === id)); assert.ok(!ids(run(mkT(5))).includes(id));
+});
+test('[2] 장부에 같은 날·계정·금액이 두 줄이면 지우지 않고 알린다', () => { const T = base({ ledger: mk('ledger', [led({ 쇼핑몰ID: 'a1' }), led({ 쇼핑몰ID: 'a1' }), led({ 쇼핑몰ID: 'a2' })]) }); assert.equal(V_(T).twice.length, 1); assert.equal(C.pnl(L_(T)).sales, 300000); assert.ok(ids(run(T)).some(x => /^booktwice/.test(x))); });
+test('[2] 크림·포이즌은 법인+주문번호로 겹침을 없애고 나중 줄을 쓴다. 번호 없는 줄과 다른 법인은 합치지 않는다', () => { const R = C.resell(base({ kream: mk('kream', [kr({ 상태: '정산 대기' }), kr(), kr({ 계정: '셀렉트인' }), kr({ 주문번호: '' }), kr({ 주문번호: '' })]) })).kream; assert.equal(R.length, 4); assert.equal(R[0].st, '판매자 지급완료'); });
+test('[3] 실제 0원은 0원, 매출액이 전부 비면 합계도 없음', () => { const p = o => C.pnl(L_(base({ ledger: mk('ledger', [led(o)]) }))); assert.equal(p({ 매출액: '0' }).sales, 0); assert.equal(p({ 매출액: '' }).sales, null); assert.equal(L_(base({ ledger: mk('ledger', [led({ 주문건수: '' })]) }))[0].cnt, null); });
+test('[3] 검산: 원본이 비었거나 오류면 「일치」가 아니라 확인 불가', () => {
+  const dash = (v = '100,000') => ({ raw: [['월초', '2026-12-01'], ['기준일(확정)', '2026-12-27'], ['월누적 매출', v], ['월누적 이익', '30,000']], n: 4 }), one = mk('ledger', [led()]), st = o => C.checks(base(o), T0).map(c => c.st);
+  assert.deepEqual(st({ dash: dash(), ledger: one }), ['일치', '일치', '일치']); for (const o of [{}, { ledger: one }, { dash: dash() }, { dash: dash(''), ledger: { err: 'x' } }, { dash: { err: 'x' }, ledger: { err: 'x' } }]) { const c = C.checks(base(o), T0); assert.ok(c.length >= 3); assert.equal(c[0].st, '확인 불가'); assert.equal(c[0].ok, false); }
+  assert.equal(st({ dash: dash(''), ledger: one })[0], '확인 불가'); assert.equal(st({ dash: dash(), ledger: mk('ledger', [led(), led({ 매출액: '' })]) })[0], '확인 불가'); assert.equal(st({ closing: { err: 'x' }, ledger: one }).length, 4);
+  const c = C.checks(base({ ledger: mk('ledger', [led(), led({ 이익: '' })]) }), T0).at(-1); assert.equal(c.a, 1); assert.match(c.note, /계산 못 한 행 1개/); assert.equal(C.checks(base({ ledger: mk('ledger', [led({ 이익: '' })]) }), T0).at(-1).st, '확인 불가');
+});
+const G_ = (o, L = [], ym = '2026-12') => C.resellGap(base({ config: cfg(), kream: mk('kream', [kr()]), ...o }), L, [ym]).find(g => g.pf === '크림' && g.corp === '겐더샵');
+test('[4b] 크림 비교: 동기화 기록·원본·기간 근거가 없으면 누락도 일치도 아니다', () => {
+  assert.equal(G_().st, '장부 누락'); assert.equal(G_({ config: mk('config', [{ 키: 'x', 값: '1' }]) }).st, '확인 불가'); assert.equal(G_({ kream: { err: 'x' } }).gap, null); assert.equal(G_({ ledger: { err: 'x' } }).gap, null);
+  assert.equal(G_({ config: cfg('2026-11-20') }).st, '확인 불가'); assert.equal(G_({ kream: mk('kream', [kr({ 정산일: '2026-12-20 1:00' })]) }).st, '확인 불가'); assert.equal(G_({ kream: mk('kream', [kr(), kr({ 주문번호: 'B', 판매가: '' })]) }).st, '확인 불가');
+});
+test('[4b] 크림 비교: 양쪽을 마지막 동기화 전날까지만 자른다', () => { const L = L_(base({ ledger: mk('ledger', [led({ 날짜: '2026-12-02', 법인: '겐더샵', 채널그룹: '리셀', '플랫폼(자동)': '크림', 매출액: '50,000' }), led({ 날짜: '2026-12-27', 법인: '겐더샵', 채널그룹: '리셀', '플랫폼(자동)': '크림', 매출액: '70,000' })]) })), g = G_({ config: cfg('2026-12-20') }, L); assert.equal(g.asOf, '2026-12-19'); assert.equal(g.gap, 0); assert.equal(g.st, '일치'); assert.equal(G_({}, L).st, '장부 초과'); });
+test('[4b] 포이즌: 거래성공일이 없으면 비교 보류이고 누락 알림을 내지 않는다. 거래성공일이 모이면 그 날짜로 비교', () => {
+  const pz = o => ({ 계정: '셀렉트인', 주문번호: 'p', 상태: '거래 성공', 판매가: '900,000', 정산액: '1', 주문일: '2026-11-28', ...o }), f = R => base({ config: cfg(), ledger: mk('ledger', [led({ 날짜: '2026-12-01' })]), poizon: mk('poizon', R) }), T = f([pz()]), g = C.resellGap(T, L_(T), ['2026-11'])[0];
+  assert.equal(g.st, '비교 보류'); assert.equal(g.gap, null); assert.equal(g.ref, 900000); const I = ids(run(T)); assert.ok(I.includes('basis|포이즌|셀렉트인')); assert.ok(!I.some(x => /^resell/.test(x)));
+  const U = f([pz({ 거래성공일: '2026-12-03' })]), h = C.resellGap(U, L_(U), ['2026-11', '2026-12']).filter(x => x.pf === '포이즌'); assert.equal(h.find(x => x.ym === '2026-12').gap, 900000); assert.equal(h.find(x => x.ym === '2026-11').gap, null);
+});
+test('[4b] 포이즌 거래성공일 열이 아직 없다고 「머리글이 바뀜」 알림을 내지 않는다', () => { const s = contract.sources.poizon, cols = s.cols.filter(c => c !== '거래성공일'); assert.deepEqual(G.project(s, [cols, cols.map(() => 'x')]).missing, []); });
+/* 미수금 */
+const inv = o => led({ 채널그룹: '도소매', 쇼핑몰: '(주)가나상사', '플랫폼(자동)': '도소매', 날짜: '2026-11-30', 정산예정액: '300', 입금예정일: '2026-12-30', ...o }), part = o => settle({ 채널: '공동구매', 비고: '(주)가나상사 · 분할', 대상시작: '2026-11-30', 대상종료: '2026-11-30', 지급일: '2026-12-10', 정산금액: '100', ...o }), dep = o => bank({ 일자: '2026-12-10', 입금: '100', 적요: '(주)가나상사', ...o });
+const ar = (I, S = [], B = []) => { const T = base({ ledger: mk('ledger', I), settle: S.length ? mk('settle', S) : base().settle, bank: mk('bank', [dep({ ID: 'first', 일자: '2026-12-01', 입금: '1', 적요: '기타' }), ...B, dep({ ID: 'last', 일자: '2026-12-28', 입금: '1', 적요: '기타' })]) }); return C.receivables(L_(T), C.settlements(T, T0), T0); };
+test('[6] 분할입금: 통장에서 확인된 것만 그 계산서 잔액에서 뺀다', () => {
+  const r = ar([inv()], [part({ 키: '1' }), part({ 키: '2', 지급일: '2027-01-15', 정산금액: '200', 상태: '예정' })], [dep({ ID: 'd1' })])[0]; assert.deepEqual([r.amt, r.got, r.bal, r.planSum], [300, 100, 200, 200]);
+  const q = ar([inv()], [part({ 키: '1' })])[0]; assert.deepEqual([q.got, q.said, q.bal], [0, 100, 300]); assert.match(q.why, /통장 확인 전/);
+});
+test('[6] 같은 거래처 계산서 두 장: 발행일이 맞는 쪽에서만 빼고, 어느 것인지 모르면 빼지 않는다', () => {
+  const two = [inv(), inv({ 날짜: '2026-12-05', 정산예정액: '500' })]; assert.deepEqual(ar(two, [part()], [dep({ ID: 'd1' })]).map(x => x.bal), [200, 500]);
+  const r = ar(two, [part({ 대상시작: '', 대상종료: '' })], [dep({ ID: 'd1' })]); assert.deepEqual(r.map(x => x.bal), [300, 500]); assert.match(r[0].why, /여러 장/);
+});
+test('[6] 일정에 없는 입금은 연결 전으로 보여주고, 더 들어온 돈·다 들어온 계산서도 표시한다', () => { assert.match(ar([inv()], [], [dep({ ID: 'd1' })])[0].why, /연결 못 한 입금/); assert.match(ar([inv({ 정산예정액: '100' })], [part()], [dep({ ID: 'd1' })])[0].why, /모두 확인/); assert.match(ar([inv({ 정산예정액: '50' })], [part()], [dep({ ID: 'd1' })])[0].why, /발행액보다 많음/); });
+/* 알림 */
+test('[7] 준비 안 된 공구가 시작돼도(기간 경과) 해결로 넘어가지 않는다', () => { const T = base({ events: mk('events', [ev({ '시작일-종료일': '1230-0105' })]) }), a = run(T), id = ids(a).find(x => /^gp\|/.test(x)); assert.ok(id); const b = run(T, a.store, '2026-12-31'); assert.ok(b.held.some(x => x.id === id)); assert.equal(b.solved.length, 0); });
+test('[7] 갱신이 멈춘 자료로는 해결하지 않는다: 포이즌 발송 대기', () => { const P = s => ({ config: cfg('2026-12-29'), poizon: mk('poizon', [{ 계정: '셀렉트인', 주문번호: 'p', 상태: s, 탭: s === '발송 대기' ? 'WAIT_SHIPPING' : 'X', 판매가: '1' }]) }), a = run(base(P('발송 대기'))); assert.ok(ids(a).includes('ship|셀렉트인')); assert.ok(run(base(P('판매자 발송 완료')), a.store).held.some(x => x.id === 'ship|셀렉트인')); assert.ok(run(base({ ...P('판매자 발송 완료'), config: cfg('2026-12-30') }), a.store, '2026-12-30').solved.some(x => x.id === 'ship|셀렉트인')); });
+test('[7] 보류 항목은 긴급도를 간직한다(HOME에서 긴급 보류를 따로 보여주기 위해)', () => { const a = run(gapT()), b = run(gapT({ kream: { err: 'x', tab: '크림' } }), a.store); assert.equal(b.held.find(x => /^resell/.test(x.id)).lv, '긴급'); });
+test('[7] HOME: 긴급은 확인했어도, 보류여도, 개수가 많아도 접힌 칸으로 숨기지 않는다', () => {
+  const a = (id, lv, ack = '') => ({ id, lv, ack }), b = C.board([a('1', '긴급'), a('2', '긴급'), a('3', '긴급'), a('4', '검토'), a('5', '긴급', 'now'), a('6', '검토', 'now')], [a('7', '긴급'), a('8', '검토')], 2), I = x => x.map(y => y.id).join();
+  assert.deepEqual([I(b.show), I(b.fold), I(b.hot), I(b.rest), I(b.heldHot), I(b.heldRest)], ['1,2,3', '4', '5', '6', '7', '8']);
+});

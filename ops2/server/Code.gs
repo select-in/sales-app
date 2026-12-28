@@ -23,17 +23,20 @@ function ops2Auth_(q) {
   var want = Utilities.computeHmacSha256Signature('ops2.v1.' + ts + '.' + q.nonce + '.' + q.p, key, Utilities.Charset.UTF_8).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
   var bad = want.length ^ q.sig.length; for (var i = 0; i < want.length; i++) bad |= want.charCodeAt(i) ^ (q.sig.charCodeAt(i) || 0);
   if (bad) return false;
-  return ops2Once_(String(q.nonce));
+  return ops2Once_(String(q.nonce), ts);
 }
 /* 같은 요청은 한 번만. 확인과 기록을 잠금 안에서 함께 해 동시에 온 두 요청 중 하나만 통과시킨다. 잠금·저장이 안 되면 거부한다 */
-function ops2Once_(nonce) {
+function ops2Once_(nonce, ts) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(8000)) return false;
   try {
-    var c = CacheService.getScriptCache(), n = 'n_' + nonce;
-    if (c.get(n)) return false;
-    c.put(n, '1', 600);
-    return c.get(n) === '1';
+    // 캐시는 유효기간 전에도 비워질 수 있어 속성에 적는다. 서명이 살아 있는 동안은 반드시 남고, 끝난 것만 지운다
+    var P = PropertiesService.getScriptProperties(), now = Date.now(), t = P.getProperty('nonces'), N = t ? JSON.parse(t) : {}, live = {}, n = 0;
+    Object.keys(N).forEach(function (k) { if (N[k] >= now) { live[k] = N[k]; n++; } });
+    if (live[nonce] || n >= 120) return false;                  // 칸(9KB)이 차면 오래된 것을 밀어내지 않고 새 요청을 거부한다
+    live[nonce] = ts + OPS2_OLD + 5000;
+    var v = JSON.stringify(live); P.setProperty('nonces', v);
+    return P.getProperty('nonces') === v;
   } catch (e) { return false; } finally { lock.releaseLock(); }
 }
 function ops2Tables_(group) {
@@ -58,7 +61,7 @@ function ops2StateGet_() {
 }
 function ops2StatePut_(store) {
   if (!store || typeof store !== 'object' || Array.isArray(store)) return { error: 'bad_store' };
-  var ok = {}, F = ['first', 'ack', 'again', 'lv', 'title', 'menu', 'owner', 'gone', 'res'];
+  var ok = {}, F = ['first', 'ack', 'again', 'lv', 'title', 'menu', 'owner', 'gone', 'res', 'ref'];
   Object.keys(store).slice(0, 1000).forEach(function (id) { var o = {}; F.forEach(function (f) { if (store[id] && store[id][f] != null) o[f] = String(store[id][f]).slice(0, 160); }); ok[String(id).slice(0, 200)] = o; });
   var t = JSON.stringify(ok), L = []; for (var i = 0; i < t.length; i += 2800) L.push(t.slice(i, i + 2800));   // 한글 3바이트 기준 9KB 이하
   if (L.length > 100) return { error: 'too_big' };

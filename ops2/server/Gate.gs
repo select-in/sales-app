@@ -38,7 +38,7 @@ var OPS2_GATE = (function () {
     var skip = src.skip ? ctx && ctx.skip : [];
     if (!Array.isArray(skip)) throw new Error('이중 수집 제외 계정 설정 없음');
     skip = skip.map(acct);
-    var h = head(values, src.need, src.scan), missing = src.cols.filter(function (c) { return h.idx[c] == null; });
+    var h = head(values, src.need, src.scan), missing = src.cols.filter(function (c) { return h.idx[c] == null && (src.opt || []).indexOf(c) < 0; });
     var body = values.slice(h.row + 1), allow = src.rowsAllow ? new RegExp(src.rowsAllow) : null, rows = [], total = 0, cellErr = 0, skipped = 0;
     body.forEach(function (r, i) {
       if (!r || !r.some(function (x) { return x !== '' && x != null; })) return;

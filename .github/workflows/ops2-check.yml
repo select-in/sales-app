@@ -12,4 +12,5 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node ops2/tools/build.mjs && git diff --exit-code -- ops2
+      - run: node ops2/tools/build.mjs --dist
       - run: node --test ops2/test/core.test.mjs ops2/test/auth.test.mjs
