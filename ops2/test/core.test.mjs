@@ -50,3 +50,4 @@ test('미수금: 입금확인 Y는 제외, 분할 약속 합계 표시', () => {
 });
 test('회전: 재고 연결이 없으면 남은 일수를 만들지 않는다', () => { const T = base({ raw: mk('raw', [{ 월: '2026-10', 주문일: '20261001', 수량: '3', 주문금액: '1', 품번: '9', 상태구분: '주문(완료)' }, { 월: '2026-10', 주문일: '20261010', 수량: '3', 주문금액: '1', 품번: '9', 상태구분: '회수(완료)' }]) }), v = C.turnover(T, C.goods(T)); assert.equal(v.rows[0].qty, 3); assert.equal(v.rows[0].days, null); });
 test('빈 자료로도 화면 계산이 멈추지 않는다', () => { const T = base(); C.calendar(T, T0); C.checks(T, T0); C.monitor(T); C.overseas(T, T0); C.partners([], T0); C.sellers([], T0); C.alerts({}, T0); });
+test('원본 실패 알림은 긴급 중에서도 맨 위', () => { const m = C.merge([{ id: 'a', lv: '긴급', amt: 9e9 }, { id: 'src|x', lv: '긴급', amt: 0 }], {}, T0); assert.equal(m.list[0].id, 'src|x'); });

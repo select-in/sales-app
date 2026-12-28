@@ -234,7 +234,7 @@
       if (s.ack && LV[a.lv] < LV[s.lv]) { delete s.ack; s.again = 1; }        // 확인 뒤 더 급해지면 다시 띄움
       s.lv = a.lv; s.title = a.title; s.menu = a.menu; s.owner = a.owner;
       return Object.assign({}, a, { first: s.first, ack: s.ack || '', again: !!s.again, state: s.ack ? '확인함 · 미해결' : '확인 전' });
-    }).sort(function (x, y) { return (x.ack ? 1 : 0) - (y.ack ? 1 : 0) || LV[x.lv] - LV[y.lv] || y.amt - x.amt || (x.id < y.id ? -1 : 1); });
+    }).sort(function (x, y) { return (x.ack ? 1 : 0) - (y.ack ? 1 : 0) || LV[x.lv] - LV[y.lv] || (/^src/.test(y.id) ? 1 : 0) - (/^src/.test(x.id) ? 1 : 0) || y.amt - x.amt || (x.id < y.id ? -1 : 1); });
     var held = Object.keys(st).filter(function (id) { return !seen[id] && !st[id].gone && blind(T, id); }).map(function (id) { var s = st[id]; return { id: id, title: s.title, owner: s.owner, menu: s.menu, state: '확인 불가', ack: s.ack || '' }; });
     var solved = Object.keys(st).filter(function (id) { return !seen[id] && (st[id].gone || !blind(T, id)); }).map(function (id) { var s = st[id]; if (!s.gone) s.gone = today; return { id: id, title: s.title, owner: s.owner, menu: s.menu, gone: s.gone, first: s.first, ack: s.ack || '', state: '해결됨' }; });
     solved.forEach(function (x) { if (diff(today, x.gone) > 30) delete st[x.id]; });
