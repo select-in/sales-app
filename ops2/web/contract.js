@@ -174,7 +174,7 @@ var OPS2_CONTRACT = {
     "값",
     "수정일"
    ],
-   "rowsAllow": "^(krm_synced_|pzn_synced_|sbn_stock_at|sbr_synced|sbc_synced|mc_sent_|mc_wait_)",
+   "rowsAllow": "^(krm_synced_|pzn_synced_|krm_range_|pzn_range_|sbn_stock_at|sbr_synced|sbc_synced|mc_sent_|mc_wait_)",
    "group": "core",
    "must": true
   },

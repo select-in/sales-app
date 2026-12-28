@@ -17,7 +17,7 @@
     "costmiss": {"book": "SALES", "tab": "원가미등록", "need": ["상품명", "해당매출(원)"], "cols": ["사방넷상품코드", "상품명", "법인", "판매쇼핑몰", "원가없이팔린건수", "해당매출(원)", "최근주문일", "원가등록완료"], "group": "goods"},
     "settle": {"book": "OPSDB", "tab": "정산일정", "need": ["법인", "채널", "정산금액", "상태"], "cols": ["키", "법인", "채널", "지급일", "정산금액", "대상시작", "대상종료", "상태", "비고", "수집일시"], "group": "core", "must": true},
     "bank": {"book": "OPSDB", "tab": "통장내역", "need": ["법인", "일자", "입금", "적요"], "cols": ["ID", "법인", "통장", "일자", "입금", "출금", "적요", "매칭"], "mask": "bank", "group": "core", "must": true},
-    "config": {"book": "OPSDB", "tab": "설정", "need": ["키", "값"], "cols": ["키", "값", "수정일"], "rowsAllow": "^(krm_synced_|pzn_synced_|sbn_stock_at|sbr_synced|sbc_synced|mc_sent_|mc_wait_)", "group": "core", "must": true},
+    "config": {"book": "OPSDB", "tab": "설정", "need": ["키", "값"], "cols": ["키", "값", "수정일"], "rowsAllow": "^(krm_synced_|pzn_synced_|krm_range_|pzn_range_|sbn_stock_at|sbr_synced|sbc_synced|mc_sent_|mc_wait_)", "group": "core", "must": true},
     "sbn": {"book": "OPSDB", "tab": "사방넷수집", "need": ["쇼핑몰", "로그인ID", "마지막주문수집"], "cols": ["쇼핑몰", "로그인ID", "마지막주문수집", "주문수집결과", "마지막클레임수집", "스케줄러사용", "스케줄재고송신", "메시지", "동기화"], "group": "core", "must": true},
     "kream": {"book": "OPSDB", "tab": "크림판매", "need": ["계정", "주문번호", "상태", "판매가"], "cols": ["계정", "주문번호", "상태", "구분", "품번", "상품명", "옵션", "판매가", "수수료", "정산액", "주문일", "정산일", "지급예정일"], "group": "core", "must": true},
     "poizon": {"book": "OPSDB", "tab": "포이즌판매", "need": ["계정", "주문번호", "상태", "판매가"], "cols": ["계정", "주문번호", "상태", "탭", "구분", "품번", "상품명", "사이즈", "판매가", "수수료", "정산액", "주문일", "발송기한", "거래성공일"], "opt": ["거래성공일"], "group": "core", "must": true},

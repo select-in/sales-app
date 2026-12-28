@@ -108,29 +108,62 @@
   /* 매출로 세는 기준: 크림 = 정산일 기준 「정산 대기+지급완료」(10월까지 장부와 원 단위 일치로 확인), 포이즌 = 주문일 기준 「거래 성공」(장부와 기준이 달라 참고값) */
   function resellSale(x) { return x.pf === '크림' ? /정산 대기|지급완료/.test(x.st) && x.sd : x.st === '거래 성공' && x.od; }
   function resellDay(x) { return x.pf === '크림' ? x.sd : x.od; }
-  /* 판매 원본 ↔ 장부 비교. 비교할 근거가 있을 때만 차이를 말한다.
-   *  st: 일치 · 장부 누락 · 장부 초과 (비교함) / 확인 불가(원본 실패·동기화 기록 없음·그 달 자료 없음) / 비교 보류(집계 기준이 다름). 뒤의 둘은 gap = null
-   *  크림: 정산일 기준으로 장부와 같다. 마지막 동기화 전날까지만 양쪽을 잘라 비교한다
-   *  포이즌: 장부는 거래성공일, 원본은 주문일뿐이라 거래성공일을 모으기 전에는 비교하지 않는다 */
+  /* 판매 원본이 빠짐없이 모였다고 말할 수 있는 기간. 첫 판매일이나 동기화 시각만으로는 인정하지 않는다. 둘 중 하나가 있어야 한다
+   *  ① 지급내역 대조: 플랫폼이 알려준 지급 건별 금액(정산일정)과 원본 주문의 정산액 합계가 원 단위로 같은 구간이 끊기지 않고 이어짐
+   *  ② 수집 범위 기록: 설정의 「krm_range_법인 / pzn_range_법인」 = 2026-11-01~2026-11-30
+   *  돌려주는 값: { to: 확인된 마지막 날, by: 근거 } 또는 { why } */
+  var CHAIN = 10;                                        // 지급 구간 사이가 이보다 벌어지면 이어진 것으로 보지 않는다
+  function proven(T, corp, ch, sale, a, end) {
+    var m = String(syncAt(T)[(ch === '크림' ? 'krm_range_' : 'pzn_range_') + corp] || '').match(/(\d{4}-\d\d-\d\d)\s*~\s*(\d{4}-\d\d-\d\d)/);
+    if (m && m[1] <= a && m[2] >= a) return { to: m[2] < end ? m[2] : end, by: '수집 범위 기록 ' + m[1] + '~' + m[2] };
+    if (ch !== '크림') return { why: '수집 범위 기록이 없어 빠진 거래가 있는지 알 수 없음' };
+    if (bad(T, 'settle')) return { why: '정산일정을 읽지 못해 원본이 다 모였는지 확인 못 함' };
+    var paid = {}, twice = {}; objs(T, 'settle').forEach(function (r) { var d = ymd(r['지급일']); if (r['법인'] !== corp || r['채널'] !== ch || !d) return; if (paid[d] !== undefined) twice[d] = 1; paid[d] = nul(r['정산금액']); });
+    var by = group(sale, function (x) { return x.pd || ''; }), days = Object.keys(by).concat(Object.keys(paid)).filter(function (d, k, A) { return d && A.indexOf(d) === k; }).sort(), segs = [], cur = null;
+    days.forEach(function (d) {
+      var X = by[d] || [], ok = X.length && paid[d] != null && !twice[d] && X.every(function (x) { return x.pay != null && x.sd; }), ds = X.map(function (x) { return x.sd; }).sort();
+      if (!ok) { cur = null; segs.push(null); return; }
+      if (!cur) segs.push(cur = { a: ds[0], b: ds[ds.length - 1], s: 0, p: 0 }); cur.b = ds[ds.length - 1] > cur.b ? ds[ds.length - 1] : cur.b; cur.s += sum(X, function (x) { return x.pay; }); cur.p += paid[d]; cur.last = d;
+      if (Math.abs(cur.s - cur.p) < 1) { cur.ok = 1; cur = null; }       // 주문 하나가 다음 지급으로 밀리는 일이 있어 이어진 지급은 합쳐서 맞춘다
+    });
+    var to = '', from = '', best = null;
+    segs.concat([null]).forEach(function (g) { if (g && g.ok && (!to || (g.a > to ? diff(g.a, to) <= CHAIN : true))) { if (!from) from = g.a; to = g.b > to ? g.b : to; return; } if (from && (from <= a && to >= a)) best = best || { from: from, to: to }; from = to = ''; if (g && g.ok) { from = g.a; to = g.b; } });
+    if (!best) return { why: '이 달의 지급내역과 원본 합계를 맞춰볼 수 없어 원본이 다 모였는지 확인 못 함' };
+    if (sale.some(function (x) { return !x.pd && x.sd >= a && x.sd <= best.to; })) return { why: '지급예정일이 빈 주문이 있어 원본이 다 모였는지 확인 못 함' };
+    return { to: best.to < end ? best.to : end, by: '지급내역과 원본 합계가 원 단위로 일치 (' + md(best.from) + '~' + md(best.to) + ')' };
+  }
+  /* 판매 원본 ↔ 장부 비교. 양쪽이 다 모였다는 근거가 있을 때만 차이를 말한다.
+   *  st: 일치 · 장부 누락 · 장부 초과 (비교함) / 확인 불가 · 비교 보류(집계 기준이 다름) → gap = null
+   *  basis: 비교에 쓴 근거, why: 비교하지 못한 이유, ops: 포이즌 주문일 기준 금액(운영 지표, 장부 대사에는 쓰지 않음)
+   *  크림은 정산일, 포이즌은 거래성공일이 장부 대사 기준이다. 회계상 매출 인식 시점은 별도 확인 대상 */
   function resellGap(T, L, yms) {
-    var R = resell(T), cfg = syncAt(T), out = [];
+    var R = resell(T), cfg = syncAt(T), out = [], raw = bad(T, 'ledger') ? [] : objs(T, 'ledger').filter(function (r) { return r['채널그룹'] === '리셀'; }), lastBook = L.map(function (r) { return r.d; }).sort().pop() || '';
     yms.forEach(function (ym) { [GEN, SEL].forEach(function (corp) { [['크림', 'kream', 'krm_synced_'], ['포이즌', 'poizon', 'pzn_synced_']].forEach(function (z) {
-      var pf = z[0], id = z[1], day = pf === '크림' ? resellDay : function (x) { return x.ok; }, g = { ym: ym, corp: corp, pf: pf, src: null, book: null, gap: null, ref: null, n: 0, asOf: '', st: '확인 불가', why: '' };
-      var mine = R[id].filter(function (x) { return x.corp === corp; }), sale = mine.filter(resellSale), a = ym + '-01', end = monthEnd(ym), sync = ymd(cfg[z[2] + corp]), B = L.filter(function (r) { return r.grp === '리셀' && r.corp === corp && r.pf.indexOf(pf) >= 0 && r.d.slice(0, 7) === ym; });
-      var S = function (X) { return sum(X, function (x) { return x.amt; }); };
-      g.has = mine.length > 0 || bad(T, id) || bad(T, 'ledger'); out.push(g); if (bad(T, 'ledger')) { g.why = '장부를 읽지 못함'; return; } g.book = S(B);
+      var pf = z[0], id = z[1], day = pf === '크림' ? resellDay : function (x) { return x.ok; }, g = { ym: ym, corp: corp, pf: pf, src: null, book: null, gap: null, ops: null, n: 0, asOf: '', st: '확인 불가', why: '', basis: [] }, a = ym + '-01', end = monthEnd(ym);
+      var mine = R[id].filter(function (x) { return x.corp === corp; }), sale = mine.filter(resellSale), sync = ymd(cfg[z[2] + corp]), isPf = function (r) { return String(r['플랫폼(자동)'] || r['쇼핑몰'] || r['채널'] || '').indexOf(pf) >= 0; };
+      var B = L.filter(function (r) { return r.grp === '리셀' && r.corp === corp && r.pf.indexOf(pf) >= 0 && r.d.slice(0, 7) === ym; }), S = function (X) { return sum(X, function (x) { return x.amt; }); };
+      g.has = mine.length > 0 || bad(T, id) || bad(T, 'ledger'); out.push(g);
+      if (pf === '포이즌' && !bad(T, id)) { var O = sale.filter(function (x) { return x.od.slice(0, 7) === ym; }); g.ops = O.some(function (x) { return x.amt == null; }) ? null : S(O); }
+      // 장부 쪽 근거
+      if (bad(T, 'ledger') || !L.length) { g.why = '장부를 읽지 못했거나 비어 있음'; return; }
+      var blank = B.filter(function (r) { return r.amt == null; }).length, lostRow = raw.filter(function (r) { var d = ymd(r['날짜']); return isPf(r) && r['법인'] !== '제외' && ((!d && (r['법인'] === corp || !r['법인'])) || (d.slice(0, 7) === ym && r['법인'] !== GEN && r['법인'] !== SEL)); }).length;
+      if (!blank) g.book = S(B);
+      if (blank || lostRow) { g.why = blank ? '장부에 매출액이 빈 ' + pf + ' 행이 ' + blank + '개 있음' : '날짜나 법인을 알 수 없는 ' + pf + ' 장부 행이 ' + lostRow + '개 있음'; if (sale.length && pf === '크림') g.src = null; return; }
+      // 판매 원본 쪽 근거
       if (bad(T, id)) { g.why = '판매 원본을 읽지 못함'; return; }
-      if (pf === '포이즌' && !(sale.length && sale.every(function (x) { return x.ok; }))) { g.ref = S(sale.filter(function (x) { return x.od.slice(0, 7) === ym; })); g.st = '비교 보류'; g.why = '거래성공일을 아직 모으지 않아 장부와 기준이 다름'; return; }
+      if (pf === '포이즌' && !(sale.length && sale.every(function (x) { return x.ok; }))) { g.st = '비교 보류'; g.why = '장부 대사 기준인 거래성공일을 아직 모으지 않음'; return; }
       if (!sync) { g.why = '동기화 기록이 없음'; return; }
-      var to = add(sync, -1) < end ? add(sync, -1) : end, first = sale.map(day).filter(Boolean).sort()[0] || '';
-      if (to < a) { g.why = '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')'; return; }
-      if (!first || first.slice(0, 7) > ym || (first.slice(0, 7) === ym && first > add(a, 6))) { g.why = '이 달 처음부터의 판매 원본이 없음'; return; }
-      var X = sale.filter(function (x) { return day(x) >= a && day(x) <= to; }), lost = X.filter(function (x) { return x.amt == null; }).length;
+      if (add(sync, -1) < a) { g.why = '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')'; return; }
+      if (lastBook < a) { g.why = '장부가 이 달까지 적히지 않음'; return; }
+      var pv = proven(T, corp, pf, sale, a, end), all = sale.filter(function (x) { return day(x) >= a && day(x) <= end; });
+      if (all.some(function (x) { return x.amt == null; })) { g.why = '판매가가 빈 주문이 있음'; return; }
+      if (!pv.to) { g.src = S(all); g.n = all.length; g.why = pv.why; return; }
+      var to = [pv.to, add(sync, -1), lastBook].sort()[0], X = all.filter(function (x) { return day(x) <= to; });
       g.src = S(X); g.n = X.length; g.asOf = to; g.full = to === end; g.book = S(B.filter(function (r) { return r.d <= to; }));
-      if (lost) { g.why = '판매가가 빈 주문 ' + lost + '건'; return; }
+      g.basis = [pv.by, '마지막 동기화 ' + sync, '장부 마지막 날짜 ' + lastBook, '빈 금액·날짜 없음'];
       g.gap = g.src - g.book; g.st = Math.abs(g.gap) < 1 ? '일치' : g.gap > 0 ? '장부 누락' : '장부 초과'; g.why = g.full ? '' : md(to) + '까지만 비교';
     }); }); });
-    return out.filter(function (g) { return g.src || g.book || g.ref || g.has; });
+    return out.filter(function (g) { return g.src || g.book || g.ops || g.has; });
   }
   function syncAt(T) {
     var o = {}; objs(T, 'config').forEach(function (r) { o[r['키']] = r['값']; });
@@ -138,7 +171,15 @@
   }
 
   /* ---------- 정산: 예정 / 확정 / 실입금을 따로 ---------- */
-  var BANK_KEY = [[/크림/, /kream|크림/i], [/포이즌/, /poizon|포이즌/i], [/에이블리/, /에이블리/], [/퀸잇/, /퀸잇/], [/롯데온/, /롯데온/], [/쿠팡/, /쿠팡/], [/스마트스토어|네이버/, /스마트스토어|네이버/], [/크로켓/, /크로켓/], [/옥션/, /옥션/], [/지마켓/, /지마켓/], [/카카오|지그재그/, /카카오|지그재그/], [/토스/, /토스쇼핑/], [/떠리몰/, /떠리몰/], [/T ?deal/i, /t ?deal|티딜/i]];
+  /* 채널 정규 이름표: [정규 이름, 정산일정·장부에서 쓰는 이름, 통장 적요에 찍히는 이름]. 이름이 비슷해도 표에서 다른 줄이면 다른 채널이다.
+   * 「카카오」처럼 어느 채널인지 모르는 이름은 일부러 넣지 않는다 → 정규 이름 없음 → 확정하지 않음 */
+  var CHANNEL = [
+    ['크림', /크림|kream/i, /^(크림|kream)/i], ['포이즌', /포이즌|poizon/i, /poizon|포이즌/i], ['에이블리', /에이블리/, /에이블리/], ['퀸잇', /퀸잇/, /퀸잇/], ['롯데온', /롯데온/, /롯데온/],
+    ['쿠팡 로켓그로스', /로켓그로스/, /쿠팡풀필먼트/], ['쿠팡', /쿠팡(?!.*(로켓그로스|풀필먼트))/, /쿠팡(?!풀필먼트)/], ['스마트스토어', /스마트스토어|네이버/, /스마트스토어|네이버페이/], ['크로켓', /크로켓/, /크로켓/],
+    ['옥션', /옥션/, /옥션/], ['지마켓', /지마켓|g마켓/i, /지마켓|g마켓/i], ['카카오톡스토어', /카카오톡\s*스토어|톡스토어/, /카카오톡스토어|톡스토어/], ['지그재그', /지그재그|카카오스타일/, /지그재그|카카오스타일/],
+    ['토스쇼핑', /토스쇼핑/, /토스쇼핑/], ['떠리몰', /떠리몰/, /떠리몰/], ['T deal', /t ?deal|티딜/i, /t ?deal|티딜/i]];
+  /* 표에서 정확히 한 줄에만 걸릴 때 그 이름, 아니면 빈칸 */
+  function channel(v, k) { var t = String(v || ''), H = CHANNEL.filter(function (c) { return c[k || 1].test(t); }); return H.length === 1 ? H[0][0] : ''; }
   var PLATFORM = /크림|포이즌|에이블리|퀸잇|롯데온|쿠팡|스마트스토어|네이버|크로켓|옥션|지마켓|카카오|지그재그|떠리몰|T ?deal|토스|댄블|브랜디|하프클럽|패션플러스|룩핀|셀러허브|머스트잇|쇼핑엔티|SK스토아|GS ?shop|홈&쇼핑|알파쇼핑|11번가/i;   // 이 목록에 없는 이름은 거래처로 본다
   var FEE_MAX = 1000;                                    // 이체 수수료로 볼 수 있는 최대 차이(입금이 더 적을 때만)
   function coreName(v) { return String(v || '').replace(/\(주\)|㈜|주식회사|유한회사|\s/g, '').toLowerCase(); }
@@ -150,29 +191,40 @@
     });
     var ds = out.map(function (b) { return b.d; }).sort(); return { rows: out, from: ds[0] || '', to: ds[ds.length - 1] || '' };
   }
-  /* 정산 ↔ 통장. 법인·입금자 이름·금액·기간이 모두 맞고, 거래번호가 있고, 「서로에게 후보가 하나뿐」일 때만 입금 확인.
-   * 금액이 조금이라도 다르거나 후보가 여럿이거나 이름을 알 수 없으면 후보만 보여주고 사람이 확인하게 둔다 */
-  function match(L, B) {
-    var S = L.filter(function (s) { return s.corp === SEL && s.d && s.amt > 0; }), free = B.rows.filter(function (b) { return b.in > 0 && b.corp === SEL && !b.mark; }), E = [];
+  /* 정산 ↔ 통장. 거래번호는 입금 한 건의 번호일 뿐, 어느 정산의 돈인지 알려주지 않는다.
+   * 그래서 이름·금액·날짜가 다 맞아도 「입금 후보」까지만이고, 둘을 잇는 근거가 있을 때만 「입금 확인」이다
+   *  ① 통장내역 「매칭」 칸에 이 정산의 키가 적혀 있음  ② 대표가 화면에서 직접 고름 (#m|키 = 거래번호)
+   *  ③ 정산일정 비고에 「M/D 입금 확인」이라고 적혀 있고 그 날짜·이름·금액이 맞는 입금이 하나뿐 */
+  function match(L, B, links) {
+    var S = L.filter(function (s) { return s.corp === SEL && s.d && s.amt > 0; }), byKey = {}, E = [], used = {};
+    L.forEach(function (s) { byKey[s.key] = s; });
+    var set = function (s, b, how) { s.bank = b.in; s.bankD = b.d; s.bankId = b.id; s.how = how; b.used = 1; };
+    B.rows.forEach(function (b) { if (!b.mark || !(b.in > 0)) return; var s = byKey[b.mark]; if (!s || s.corp !== b.corp || s.clash || b.clash || s.bank || s.amt == null) return; if (b.in > s.amt || s.amt - b.in > FEE_MAX) { s.maybe = '통장에 매칭된 입금과 금액이 다름'; return; } set(s, b, '통장내역 매칭 칸'); });
+    Object.keys(links || {}).filter(function (k) { return k.indexOf('#m|') === 0 && links[k] && links[k].ref; }).forEach(function (k) {
+      var s = byKey[k.slice(3)], o = links[k], v = String(o.title || '').split('|'); if (!s || s.bank || s.corp !== SEL) return; s.linked = o.ref;
+      var b = B.rows.filter(function (x) { return x.id === o.ref; })[0];
+      if (!b || b.clash || b.used || b.corp !== s.corp || b.d !== v[0] || String(b.in) !== v[1] || String(s.amt) !== v[2] || s.clash) { s.maybe = '직접 고른 입금이 그 뒤 바뀌었거나 없어져 다시 골라야 함'; s.broken = 1; return; }
+      set(s, b, '직접 확인');
+    });
+    S = S.filter(function (s) { return !s.bank; });
     S.forEach(function (s) {
-      var kw = null; BANK_KEY.forEach(function (k) { if (!kw && k[0].test(s.ch)) kw = k[1]; }); var nm = coreName(s.who);
-      free.forEach(function (b) {
-        if (b.d < add(s.d, -1) || b.d > add(biz(s.d), 5)) return; var gap = s.amt - b.in, named = kw ? kw.test(b.memo) : nm.length >= 2 && coreName(b.memo).indexOf(nm) >= 0;
-        if (named && gap === 0) E.push({ s: s, b: b, k: 0 }); else if (named && kw && gap > 0 && gap <= FEE_MAX) E.push({ s: s, b: b, k: 1 }); else if (!named && gap === 0) E.push({ s: s, b: b, k: 2 });
+      var c = s.ar ? '' : channel(s.ch, 1), nm = coreName(s.who);
+      B.rows.filter(function (b) { return b.in > 0 && b.corp === SEL && !b.used && !b.mark; }).forEach(function (b) {
+        if (b.d < add(s.d, -1) || b.d > add(biz(s.d), 5)) return; var gap = s.amt - b.in, m = channel(b.memo, 2), named = s.ar ? nm.length >= 2 && coreName(b.memo).indexOf(nm) >= 0 : !!c && c === m, other = !named && (s.ar ? !!m : !!m && !!c);
+        if (named && gap === 0) E.push({ s: s, b: b, k: 0 }); else if (named && c && gap > 0 && gap <= FEE_MAX) E.push({ s: s, b: b, k: 1 }); else if (!named && gap === 0) E.push({ s: s, b: b, k: 2, other: other ? m : '' });
       });
     });
-    var open = function (e) { return !e.s.bank && !e.b.used; }, exact = E.filter(function (e) { return e.k === 0; }), n = function (k, x) { return exact.filter(function (y) { return y[k] === x; }).length; };
-    exact.filter(function (e) { return n('s', e.s) === 1 && n('b', e.b) === 1 && e.b.id && !e.b.clash && !e.s.clash; }).forEach(function (e) { e.s.bank = e.b.in; e.s.bankD = e.b.d; e.s.bankId = e.b.id; e.b.used = 1; });
-    var cand = function (e) { return (e.s.cand = e.s.cand || []).push({ id: e.b.id, d: e.b.d, amt: e.b.in }); };
-    E.filter(open).forEach(function (e) {
-      if (e.k && e.s.maybe && !/수수료/.test(e.s.maybe)) return;
-      if (e.k === 0) { cand(e); e.s.maybe = e.s.clash || (!e.b.id ? '통장 거래번호가 없어 확정하지 않음' : e.b.clash ? '같은 거래번호에 내용이 다른 입금이 있음' : '금액이 같은 입금·정산이 여러 건이라 어느 것인지 정하지 못함'); }
-      else if (e.k === 1) { cand(e); e.s.maybe = '수수료를 뺀 입금으로 보임: ' + md(e.b.d) + ' ' + won(e.b.in) + '원 (차이 ' + won(e.s.amt - e.b.in) + '원)'; e.s.fee = 1; }
-      else { cand(e); e.s.maybe = '금액은 같지만 입금자 이름이 달라 확정하지 않음'; }
+    S.forEach(function (s) {
+      var X = E.filter(function (e) { return e.s === s; }).sort(function (x, y) { return x.k - y.k; }), top = X.filter(function (e) { return e.k === 0; }), one = top.length === 1 && E.filter(function (e) { return e.k === 0 && e.b === top[0].b; }).length === 1 && !s.clash && !top[0].b.clash;
+      var note = s.note.match(/(\d{1,2})\/(\d{1,2})\s*입금\s*확인/); if (one && note && s.st === '지급완료' && !s.broken && top[0].b.d.slice(5) === p2(note[1]) + '-' + p2(note[2])) { set(s, top[0].b, '정산일정 비고'); return; }
+      if (!X.length) return; s.cand = X.slice(0, 5).map(function (e) { return { id: e.b.id, d: e.b.d, amt: e.b.in, memo: e.b.memo, ok: !!e.b.id && !e.b.clash }; }); if (s.maybe) return;
+      var e = X[0]; s.strong = one && !!top[0].b.id; s.fee = e.k === 1 ? 1 : 0;
+      s.maybe = s.clash || (e.b.clash ? '같은 거래번호에 내용이 다른 입금이 있음' : !e.b.id ? '통장 거래번호가 없음' : s.strong ? '이름·금액·날짜가 맞는 입금이 하나 있음. 이 정산의 돈이 맞는지 골라 주세요' : e.k === 0 ? '금액이 같은 입금·정산이 여러 건이라 어느 것인지 정하지 못함' : e.k === 1 ? '수수료를 뺀 입금으로 보임 (차이 ' + won(s.amt - e.b.in) + '원)' : e.other ? '금액은 같지만 다른 채널(' + e.other + ') 이름의 입금임' : '금액은 같지만 입금자 이름이 다름');
     });
-    S.forEach(function (s) { if (s.bank) { delete s.maybe; delete s.cand; delete s.fee; } });
   }
-  function settlements(T, today) {
+  /* 대표가 고른 연결을 저장 기록에 넣고 뺀다. 고를 때의 날짜·금액을 함께 적어, 나중에 어느 쪽이든 바뀌면 자동으로 풀린다 */
+  function link(store, s, id, when) { var st = JSON.parse(JSON.stringify(store || {})), k = '#m|' + s.key, c = (s.cand || []).filter(function (x) { return x.id === id && x.ok; })[0]; if (!id) { delete st[k]; return st; } if (!c || s.amt == null) return st; st[k] = { ref: id, title: [c.d, c.amt, s.amt].join('|'), first: when }; return st; }
+  function settlements(T, today, links) {
     var B = bank(T), seen = {}, dup = 0, L = [];
     objs(T, 'settle').forEach(function (r) {
       var ch = String(r['채널'] || ''), note = String(r['비고'] || ''), ar = !PLATFORM.test(ch);
@@ -182,10 +234,10 @@
     });
     // 같은 법인·채널의 대상기간이 겹치면 같은 돈을 두 번 적었을 수 있다
     L.forEach(function (s, i) { if (!s.ar && s.from && s.to) L.slice(i + 1).forEach(function (o) { if (o.corp === s.corp && o.ch === s.ch && o.from && o.to && o.from <= s.to && o.to >= s.from) s.clash = o.clash = s.clash || '대상기간이 겹치는 정산이 있음'; }); });
-    match(L, B);
+    match(L, B, links);
     L.forEach(function (s) {
       var end = s.d && add(biz(s.d), 2); if (s.clash && !s.maybe) s.maybe = s.clash;          // 이 날짜(end)까지 통장자료가 있어야 「미확인」이라 말할 수 있다
-      s.cash = s.corp !== SEL ? '권한 없음' : s.amt == null ? '금액 미등록' : s.bank ? '입금 확인' : !s.d ? '날짜 미정' : s.maybe ? '확인 필요' : s.d > today ? '지급 전' : (!B.from || s.d < B.from || B.to < end) ? '통장자료 없음' : '입금 미확인';
+      s.cash = s.corp !== SEL ? '권한 없음' : s.amt == null ? '금액 미등록' : s.bank ? '입금 확인' : !s.d ? '날짜 미정' : s.strong && !s.clash && !s.broken ? '입금 후보' : s.maybe ? '확인 필요' : s.d > today ? '지급 전' : (!B.from || s.d < B.from || B.to < end) ? '통장자료 없음' : '입금 미확인';
       s.done = s.cash === '입금 확인'; s.paid = s.st === '지급완료';
       s.late = !s.paid && !!s.d && biz(s.d) < today && !s.done;
       s.future = !s.paid && !s.done && !s.late;
@@ -207,19 +259,35 @@
       if (!v.why) v.why = v.bal != null && v.bal < 0 ? '입금이 발행액보다 많음' : v.bal === 0 ? '입금은 모두 확인, 장부에 입금확인(Y) 없음' : v.loose ? '통장에 아직 연결 못 한 입금 ' + won(v.loose) + '원' : v.said ? '입금됐다고 적힌 ' + won(v.said) + '원은 통장 확인 전' : ''; return v;
     });
   }
-  /* 실제 정산자료가 아직 없는 판매분의 앞으로 들어올 금액(추정).
-   * 채널 이름이 정산일정에 한 번 있다고 통째로 빼지 않고, 그 정산이 덮는 「판매 기간」 안의 매출만 뺀다 */
+  /* 실제 정산자료가 아직 없는 판매분의 앞으로 들어올 금액(추정). 매출 한 행은 아래 칸 가운데 정확히 하나에 들어간다
+   *  covered: 금액이 적힌 정산이 그 판매 기간을 덮음(정산일정 합계에 이미 있음) · rows: 합계에 넣는 추정
+   *  check: 정산 줄은 있는데 금액 미등록·법인 불명·충돌·상태 불명 → 합계에 넣지 않고 확인 필요 · hole: 매출 쪽 정산액·입금예정일이 없음 · past: 예정일이 최근 30일 안에 지남 · old: 그보다 오래됨 */
   function estFuture(T, L, S, today, corp) {
-    var cov = function (r) { return S.rows.some(function (s) { return s.corp === r.corp && s.ch === r.pf && s.from && s.to && r.d >= s.from && r.d <= s.to; }); };
-    var X = L.filter(function (r) { return inCorp(r, corp) && !r.paid && !/도소매|공동구매|리셀/.test(r.grp) && r.amt !== 0 && !cov(r); });
-    var F = X.filter(function (r) { return r.settle != null && r.pay >= today; }), past = X.filter(function (r) { return r.settle != null && r.pay && r.pay < today && r.pay >= add(today, -30); }), hole = X.filter(function (r) { return (r.settle == null || !r.pay) && r.d >= add(today, -60); });
+    var KNOWN = /^(예정|예상|지급완료|지급일 미정|보류)$/, out = { covered: [], rows: [], check: [], hole: [], past: [], old: [] };
+    var why = function (s) { return s.corp !== GEN && s.corp !== SEL ? '정산일정에 법인이 없음' : s.amt == null ? '정산일정에 금액이 없음' : s.clash ? s.clash : !KNOWN.test(String(s.st || '').trim()) ? '정산일정 상태를 알 수 없음' : ''; };
+    var same = function (s, r) { var a = channel(s.ch, 1), b = channel(r.pf, 1); return s.ch === r.pf || (!!a && a === b); };
+    var X = L.filter(function (r) { return inCorp(r, corp) && !r.paid && !/도소매|공동구매|리셀/.test(r.grp) && r.amt !== 0; });
+    X.forEach(function (r) {
+      var H = S.rows.filter(function (s) { return !s.ar && same(s, r) && s.from && s.to && r.d >= s.from && r.d <= s.to && (s.corp === r.corp || (s.corp !== GEN && s.corp !== SEL)); }), w = H.map(why).filter(Boolean)[0];
+      if (w) out.check.push(Object.assign({}, r, { why: w })); else if (H.length) out.covered.push(r);
+      else if (r.settle == null || !r.pay) out[r.d >= add(today, -60) ? 'hole' : 'old'].push(r);
+      else out[r.pay >= today ? 'rows' : r.pay >= add(today, -30) ? 'past' : 'old'].push(r);
+    });
     var R = resell(T); [GEN, SEL].filter(function (c) { return inCorp({ corp: c }, corp); }).forEach(function (c) {
-      var mine = function (ch) { return S.rows.filter(function (s) { return s.corp === c && s.ch === ch; }); }, last = mine('포이즌').map(function (s) { return s.to; }).sort().pop() || '';
-      R.poizon.filter(function (x) { return x.corp === c && x.st === '거래 성공' && x.od > last && x.od >= add(today, -45); }).forEach(function (x) { (x.pay == null ? hole : F).push({ corp: c, pf: '포이즌', d: x.od, amt: x.amt, settle: x.pay, pay: '' }); });
-      if (!mine('크림').some(function (s) { return !s.paid; })) R.kream.filter(function (x) { return x.corp === c && x.st === '정산 대기'; }).forEach(function (x) { (x.pay == null ? hole : F).push({ corp: c, pf: '크림', d: x.sd, amt: x.amt, settle: x.pay, pay: x.pd }); });
+      var mine = function (ch) { return S.rows.filter(function (s) { return channel(s.ch, 1) === ch && (s.corp === c || (s.corp !== GEN && s.corp !== SEL)); }); }, item = function (x, d, pay) { return { corp: c, pf: x.pf, d: d, amt: x.amt, settle: x.pay, pay: pay, no: x.no }; }, pz = mine('포이즌'), kr = mine('크림');
+      // 포이즌: 정산은 거래성공일 기준이라 주문일로는 이미 받은 정산에 들었는지 알 수 없는 거래가 있다
+      R.poizon.filter(function (x) { return x.corp === c && x.st === '거래 성공' && x.od >= add(today, -45); }).forEach(function (x) {
+        var it = item(x, x.ok || x.od, ''), d = x.ok || x.od, H = pz.filter(function (s) { return s.from && s.to && d >= s.from && d <= s.to; }), w = H.map(why).filter(Boolean)[0], last = pz.filter(function (s) { return !why(s); }).map(function (s) { return s.to; }).sort().pop() || '';
+        if (w) out.check.push(Object.assign(it, { why: w })); else if (x.pay == null) out.hole.push(it); else if (x.ok) out[H.length ? 'covered' : 'rows'].push(it); else if (x.od > last) out.rows.push(it); else if (x.od >= add(last, -13)) out.check.push(Object.assign(it, { why: '거래성공일이 없어 이미 받은 정산에 들었는지 모름' })); else out.covered.push(it);
+      });
+      // 크림: 지급예정일이 같은 정산 줄과 맞춘다
+      R.kream.filter(function (x) { return x.corp === c && x.st === '정산 대기'; }).forEach(function (x) {
+        var it = item(x, x.sd, x.pd), H = kr.filter(function (s) { return x.pd ? s.d === x.pd : !s.d; }), w = H.map(why).filter(Boolean)[0];
+        if (w) out.check.push(Object.assign(it, { why: w })); else if (H.length) out.covered.push(it); else if (x.pay == null) out.hole.push(it); else out.rows.push(it);
+      });
     });
     var amt = function (Y, k) { return sum(Y, function (r) { return r[k]; }); };
-    return { amt: amt(F, 'settle'), rows: F, pastAmt: amt(past, 'settle'), past: past, hole: hole, holeSales: amt(hole, 'amt') };
+    return Object.assign(out, { amt: amt(out.rows, 'settle'), pastAmt: amt(out.past, 'settle'), holeSales: amt(out.hole, 'amt'), checkAmt: amt(out.check, 'settle'), checkSales: amt(out.check, 'amt') });
   }
 
   /* ---------- 공동구매 ---------- */
@@ -300,7 +368,7 @@
   var WATCH = ['ledger', 'kream', 'poizon', 'settle', 'events', 'products', 'bank', 'sbn'];
   function shrunk(T, store) { return WATCH.filter(function (k) { var p = store && store['#n|' + k] ? num(store['#n|' + k].title) : 0; return !bad(T, k) && p >= 20 && T[k].n < p * 0.5 && !(store['shrink|' + k] && store['shrink|' + k].ack && !store['shrink|' + k].gone); }); }
   function alerts(T, today, store) {
-    var out = {}, L = ledger(T), S = settlements(T, today), G = gongu(T, today), cfg = syncAt(T), ym = today.slice(0, 7), V = live(T, L, today);
+    var out = {}, L = ledger(T), S = settlements(T, today, store), G = gongu(T, today), cfg = syncAt(T), ym = today.slice(0, 7), V = live(T, L, today);
     function put(a) { if (!out[a.id]) out[a.id] = Object.assign({ lv: '검토', owner: JIN, corp: SEL, amt: 0 }, a); }
     // 원본 상태: 실패 / 머리글 변경 / 수식 오류 / 행 급감
     Object.keys(T).forEach(function (k) {
@@ -318,6 +386,7 @@
     // 크림·포이즌 매출 누락 (지난달·이번 달 + 아직 해결 안 된 예전 달)
     if (!bad(T, 'ledger')) { var gb = group(resellGap(T, L, uniq([prevYm(ym), ym].concat(yms(store, 'resell')))).filter(function (g) { return g.st === '장부 누락' && g.gap > GAP_MIN; }), function (g) { return g.ym + '|' + g.corp; });
       Object.keys(gb).forEach(function (k) { var X = gb[k], c = X[0].corp; put({ id: 'resell|' + k, lv: '긴급', owner: own(c), corp: c, menu: 'sales', sub: 'check', amt: sum(X, function (g) { return g.gap; }), title: c + ' ' + +X[0].ym.slice(5) + '월 ' + X.map(function (g) { return g.pf; }).join('·') + ' 매출이 장부에 빠져 있어요', why: md(X[0].asOf) + '까지 판매 원본에는 있고 매출판 「일별입력」에는 없음' }); });
+      resellGap(T, L, [prevYm(ym), ym]).filter(function (g) { return g.pf === '크림' && g.st === '확인 불가'; }).forEach(function (g) { put({ id: 'resellna|' + g.ym + '|' + g.corp, lv: '오늘', owner: own(g.corp), corp: g.corp, menu: 'sales', sub: 'check', title: g.corp + ' ' + +g.ym.slice(5) + '월 크림 매출은 장부와 맞는지 확인할 수 없어요', why: g.why }); });
       [GEN, SEL].forEach(function (c) { var w = resellGap(T, L, [prevYm(ym), ym]).filter(function (g) { return g.corp === c && g.st === '비교 보류'; }); if (w.length) put({ id: 'basis|포이즌|' + c, owner: own(c), corp: c, menu: 'sales', sub: 'check', title: c + ' 포이즌 매출은 장부와 비교 보류', why: w[0].why + ' · 누락 여부를 아직 말할 수 없음' }); }); }
     V.part.forEach(function (x) { put({ id: 'bookpart|' + x.key, lv: '오늘', corp: x.corp, owner: own(x.corp), menu: 'system', ref: x.lc, title: md(x.d) + ' ' + x.pf + ' 장부에 일부만 들어온 것 같아요', why: '실시간 ' + x.lc + '건, 장부 ' + x.bc + '건. 합계는 장부 값으로 계산 중' }); });
     V.twice.forEach(function (x) { put({ id: 'booktwice|' + x.key, lv: '오늘', corp: x.corp, owner: own(x.corp), menu: 'system', amt: x.amt, title: md(x.d) + ' ' + x.pf + ' 매출이 장부에 두 번 적힌 것 같아요', why: '같은 날·계정·금액이 두 줄: ' + x.rows.join(', ') + '행. 지우지 않고 그대로 합산 중' }); });
@@ -327,17 +396,17 @@
       if (s.amt == null) return put(Object.assign(a, { lv: '오늘', title: nm + ' 정산 금액이 비어 있어요', why: (s.d ? md(s.d) + ' ' : '') + s.st + ' · 0원으로 계산하지 않음' }));
       if (s.corp !== SEL) { if (s.late) put(Object.assign(a, { lv: '오늘', title: nm + ' ' + md(s.d) + ' 지급분 입금 확인 필요', why: '겐더샵 통장은 조회 권한이 없어 김승현 대표 확인이 필요' })); return; }
       if (s.done) return;
-      if (s.paid) { if (s.cash === '입금 미확인') put(Object.assign(a, { lv: '긴급', title: nm + ' ' + md(s.d) + ' 지급완료인데 통장에 없어요', why: '플랫폼은 지급완료, 통장에는 맞는 입금이 없음' })); else if (s.cash === '확인 필요' && !s.fee) put(Object.assign(a, { lv: '오늘', title: nm + ' ' + md(s.d) + ' 지급분 입금을 골라 주세요', why: s.maybe })); return; }
-      if (s.late) put(Object.assign(a, { lv: s.amt >= 1e6 ? '긴급' : '오늘', title: nm + ' ' + md(s.d) + ' 지급분 입금 확인 필요', why: s.cash === '확인 필요' ? s.maybe : s.cash === '통장자료 없음' ? '통장 자료가 ' + (S.bank.to ? md(S.bank.to) : '-') + '까지만 있음' : '통장에서 맞는 입금을 찾지 못함' }));
+      if (s.paid) { if (s.cash === '입금 미확인') put(Object.assign(a, { lv: '긴급', title: nm + ' ' + md(s.d) + ' 지급완료인데 통장에 없어요', why: '플랫폼은 지급완료, 통장에는 맞는 입금이 없음' })); else if (s.cash === '확인 필요' && !s.fee && !s.strong) put(Object.assign(a, { lv: '오늘', title: nm + ' ' + md(s.d) + ' 지급분 입금을 골라 주세요', why: s.maybe })); return; }
+      if (s.late) put(Object.assign(a, { lv: s.amt >= 1e6 ? '긴급' : '오늘', title: nm + ' ' + md(s.d) + ' 지급분 입금 확인 필요', why: s.cash === '확인 필요' || s.cash === '입금 후보' ? s.maybe : s.cash === '통장자료 없음' ? '통장 자료가 ' + (S.bank.to ? md(S.bank.to) : '-') + '까지만 있음' : '통장에서 맞는 입금을 찾지 못함' }));
       else if (s.ar && s.d && diff(s.d, today) <= 3) put(Object.assign(a, { lv: s.d <= today ? '긴급' : '오늘', title: s.who + ' ' + md(s.d) + ' 입금 예정', why: s.note }));
     });
-    var pf = S.rows.filter(function (s) { return s.paid && s.fee && s.cash === '확인 필요'; }); if (pf.length) put({ id: 'bankfee', menu: 'sales', sub: 'settle', amt: sum(pf, function (s) { return s.amt; }), title: '지급완료 ' + pf.length + '건은 통장 금액이 조금 달라요', why: '수수료를 뺀 입금으로 보이지만 금액이 달라 자동으로 확정하지 않음' });
+    var pk = S.rows.filter(function (s) { return s.paid && (s.cash === '입금 후보' || (s.cash === '확인 필요' && s.fee)); }); if (pk.length) put({ id: 'bankpick', lv: '오늘', menu: 'sales', sub: 'settle', amt: sum(pk, function (s) { return s.amt; }), title: '지급완료 ' + pk.length + '건의 입금 후보를 골라 주세요', why: '통장에 맞아 보이는 입금은 있지만, 이 정산의 돈이라는 근거가 없어 자동으로 확정하지 않음' });
     receivables(L, S, today).forEach(function (v) { if (v.bal === 0 || v.bal < 0 || /여러 장|연결 못/.test(v.why)) put({ id: 'ar1|' + v.id, menu: 'b2b', sub: 'ar', amt: Math.abs(v.bal || 0), title: v.name + ' ' + md(v.issued) + ' 계산서 입금 확인 필요', why: v.why }); });
     var pw = S.rows.filter(function (s) { return s.paid && s.corp === SEL && /통장자료 없음|날짜 미정/.test(s.cash); }), pg = S.rows.filter(function (s) { return s.paid && s.corp === GEN; });
     if (pw.length) put({ id: 'nobank|' + SEL, menu: 'sales', sub: 'settle', amt: sum(pw, function (s) { return s.amt; }), title: '지급완료 ' + pw.length + '건은 통장자료가 없어 입금 확인 전', why: '통장자료 ' + (S.bank.from ? md(S.bank.from) + '~' + md(S.bank.to) : '없음') + ' 밖의 지급분' });
     if (pg.length) put({ id: 'nobank|' + GEN, corp: GEN, owner: KIM, menu: 'sales', sub: 'settle', amt: sum(pg, function (s) { return s.amt; }), title: '겐더샵 지급완료 ' + pg.length + '건 실입금 확인 필요', why: '플랫폼 지급완료 자료만 있고 통장은 조회 권한이 없음' });
     // 앞으로 들어올 정산인데 금액·날짜가 비어 있는 매출
-    if (!bad(T, 'ledger') && !bad(T, 'settle')) [GEN, SEL].forEach(function (c) { var e = estFuture(T, L, S, today, c); if (e.hole.length) put({ id: 'nosettle|' + c, corp: c, owner: own(c), menu: 'sales', sub: 'settle', amt: e.holeSales, title: c + ' 매출 ' + e.hole.length + '건에 정산액·입금예정일이 없어요', why: '금액은 매출 기준. 정산 예정 합계에 들어가지 않음' }); });
+    if (!bad(T, 'ledger') && !bad(T, 'settle')) [GEN, SEL].forEach(function (c) { var e = estFuture(T, L, S, today, c); if (e.hole.length) put({ id: 'nosettle|' + c, corp: c, owner: own(c), menu: 'sales', sub: 'settle', amt: e.holeSales, title: c + ' 매출 ' + e.hole.length + '건에 정산액·입금예정일이 없어요', why: '금액은 매출 기준. 정산 예정 합계에 들어가지 않음' }); var Y = e.check.filter(function (x) { return !/거래성공일/.test(x.why); }); if (Y.length) put({ id: 'estcheck|' + c, lv: '오늘', corp: c, owner: own(c), menu: 'sales', sub: 'settle', amt: sum(Y, function (x) { return x.settle; }), title: c + ' 매출 ' + Y.length + '건의 정산 상태를 확인해 주세요', why: Object.keys(group(Y, function (x) { return x.why; })).join(' · ') + '. 예상 합계에 넣지 않음' }); });
     // 공구: 셀러 지급, 정산서, 준비
     G.forEach(function (g) {
       if (g.off) return;
@@ -358,22 +427,23 @@
   }
   var LV = { '긴급': 0, '오늘': 1, '검토': 2 }, GAP_MIN = 100000;
   /* 근거로 쓰는 원본. 하나라도 못 읽거나 행이 급감했으면 해결 여부를 판단하지 않는다 */
-  var DEP = { resell: ['ledger', 'kream', 'config'], st: ['settle', 'bank'], nobank: ['settle', 'bank'], bankfee: ['settle', 'bank'], ar1: ['ledger', 'settle', 'bank'], basis: ['poizon', 'ledger'], bookpart: ['ledger'], booktwice: ['ledger'], nosettle: ['ledger', 'settle'], hole: ['ledger', 'today'], pay: ['events'], gs: ['events'], gp: ['events'], gsnew: ['events'], gsdone: ['events'], cost: ['ledger'], pcost: ['products'], ploss: ['products'], pminus: ['products'], ship: ['poizon', 'config'], sync: ['config'], sbnold: ['sbn'], bankold: ['bank'], aiold: ['aiReport'], close: ['config', 'ledger'] };
+  var DEP = { resell: ['ledger', 'kream', 'config'], st: ['settle', 'bank'], nobank: ['settle', 'bank'], bankpick: ['settle', 'bank'], estcheck: ['ledger', 'settle', 'poizon', 'kream'], resellna: ['ledger', 'kream', 'config', 'settle'], ar1: ['ledger', 'settle', 'bank'], basis: ['poizon', 'ledger'], bookpart: ['ledger'], booktwice: ['ledger'], nosettle: ['ledger', 'settle'], hole: ['ledger', 'today'], pay: ['events'], gs: ['events'], gp: ['events'], gsnew: ['events'], gsdone: ['events'], cost: ['ledger'], pcost: ['products'], ploss: ['products'], pminus: ['products'], ship: ['poizon', 'config'], sync: ['config'], sbnold: ['sbn'], bankold: ['bank'], aiold: ['aiReport'], close: ['config', 'ledger'] };
   /* 목록에서 사라진 알림의 판정: fixed(해결 조건을 원본에서 확인) · over(기간 지남·조건 변경, 해결 아님) · unknown(판단 보류) */
-  function verdict(T, today, id, s, sh) {
+  function verdict(T, today, id, s, sh, store) {
     var p = id.split('|'), k = p[0], rest = id.slice(k.length + 1); sh = sh || [];
     if (k === 'shrink') return bad(T, rest) ? 'unknown' : 'over';
     if (/^(src|col|cell)$/.test(k)) return !T[rest] || (k !== 'src' && T[rest].err) ? 'unknown' : 'fixed';
     if (!DEP[k] || DEP[k].some(function (x) { return bad(T, x) || sh.indexOf(x) >= 0; })) return 'unknown';
     var L, x, g;
     if (k === 'resell') { L = ledger(T); g = resellGap(T, L, [p[1]]).filter(function (y) { return y.corp === p[2] && y.pf === '크림'; })[0]; return g && g.src > 0 && g.gap != null && Math.abs(g.gap) <= GAP_MIN ? 'fixed' : 'unknown'; }
+    if (k === 'resellna') { g = resellGap(T, ledger(T), [p[1]]).filter(function (y) { return y.corp === p[2] && y.pf === '크림'; })[0]; return g && g.gap != null ? 'fixed' : 'unknown'; }
     if (k === 'basis') { g = resellGap(T, ledger(T), [prevYm(today.slice(0, 7)), today.slice(0, 7)]).filter(function (y) { return y.corp === p[2] && y.pf === p[1]; }); return g.length && g.every(function (y) { return y.gap != null; }) ? 'fixed' : 'unknown'; }
     if (k === 'bookpart' || k === 'booktwice') { x = books(ledger(T))[rest]; return !x ? 'unknown' : k === 'booktwice' ? 'fixed' : s.ref && x.cnt >= +s.ref ? 'fixed' : 'unknown'; }
     if (k === 'ar1') { x = ledger(T).filter(function (y) { return [y.corp, String(y.shop).trim(), y.d, y.row].join('|') === rest; })[0]; return x && x.paid ? 'fixed' : 'unknown'; }
     if (k === 'cost') { x = pnl(pick(ledger(T), p[1] + '-01', monthEnd(p[1]), SEL)); return x.sales > 0 && x.unknownSales <= 0 ? 'fixed' : 'unknown'; }
     if (k === 'close') { x = String(syncAt(T)['mc_sent_' + p[1]] || ''); return /확정/.test(x) && !/가마감/.test(x) ? 'fixed' : 'unknown'; }
     if (k === 'hole') { L = ledger(T); return L.concat(live(T, L, today).rows).some(function (r) { return r.d === p[1] && r.grp === p[2] && (p[3] === '전체' || r.corp === p[3]); }) ? 'fixed' : 'unknown'; }
-    if (k === 'st') { x = settlements(T, today).rows.filter(function (y) { return y.key === rest; })[0]; return !x ? 'unknown' : x.done ? 'fixed' : x.corp === SEL && x.future && x.amt != null ? 'over' : 'unknown'; }
+    if (k === 'st') { x = settlements(T, today, store).rows.filter(function (y) { return y.key === rest; })[0]; return !x ? 'unknown' : x.done ? 'fixed' : x.corp === SEL && x.future && x.amt != null ? 'over' : 'unknown'; }
     if (k === 'pay' || k === 'gs' || k === 'gp') {
       g = gongu(T, today).filter(function (y) { return y.uid === rest; })[0]; if (!g) return 'unknown'; if (g.off) return 'over';
       if (k === 'gs') return g.sales != null ? 'fixed' : 'unknown';
@@ -398,7 +468,7 @@
     var held = [], solved = [], over = [], sh = T ? shrunk(T, st) : [];
     Object.keys(st).forEach(function (id) {
       if (seen[id] || id.charAt(0) === '#') return; var s = st[id], b = { id: id, title: s.title, owner: s.owner, menu: s.menu, lv: s.lv || '검토', first: s.first, ack: s.ack || '' };
-      if (!s.gone) { var v = T ? verdict(T, today, id, s, sh) : 'unknown'; if (v === 'unknown') { held.push(Object.assign(b, { state: '확인 불가' })); return; } s.gone = today; s.res = v; }
+      if (!s.gone) { var v = T ? verdict(T, today, id, s, sh, st) : 'unknown'; if (v === 'unknown') { held.push(Object.assign(b, { state: '확인 불가' })); return; } s.gone = today; s.res = v; }
       if (diff(today, s.gone) > 30) { delete st[id]; return; }
       (s.res === 'over' ? over : solved).push(Object.assign(b, { gone: s.gone, state: s.res === 'over' ? '기간 지남·조건 변경' : '해결됨' }));
     });
@@ -413,8 +483,8 @@
   function ack(store, id, on, when) { var st = JSON.parse(JSON.stringify(store || {})); st[id] = st[id] || {}; if (on) { st[id].ack = when; delete st[id].again; } else delete st[id].ack; return st; }
 
   /* ---------- 통합 캘린더 ---------- */
-  function calendar(T, today) {
-    var S = settlements(T, today), G = gongu(T, today), out = [];
+  function calendar(T, today, links) {
+    var S = settlements(T, today, links), G = gongu(T, today), out = [];
     S.rows.forEach(function (s) { if (s.d) out.push({ a: s.d, b: s.d, t: s.ar ? '거래처 입금' : '플랫폼 정산', corp: s.corp, title: s.who, amt: s.amt, st: s.done ? '입금 확인' : s.paid ? '지급완료 · ' + s.cash : s.st, menu: s.ar ? 'b2b' : 'sales' }); });
     G.forEach(function (g) { if (g.a && !g.off) out.push({ a: g.a, b: g.b, t: '공동구매', corp: SEL, title: g.title, st: g.st || '미확정', menu: 'gongu' }); if (g.pay && g.sellerAmt > 0 && !g.off) out.push({ a: g.pay, b: g.pay, t: '셀러 지급', corp: SEL, title: g.seller, amt: g.sellerAmt, st: g.sellerOut || '미확인', menu: 'gongu' }); });
     [['b2cG', GEN, '취합마감'], ['b2cS', SEL, '행사취합마감일자']].forEach(function (k) { objs(T, k[0]).forEach(function (r) { var a = ymd(r['시작']), b = ymd(r['종료']) || a, dl = ymd(r[k[2]]); if (!r['채널'] || !a) return; out.push({ a: a, b: b < a ? a : b, t: '플랫폼 행사', corp: k[1], title: r['채널'] + ' · ' + String(r['행사명']).replace(/\s+/g, ' ').trim(), st: r['상태'], menu: 'sales' }); if (dl) out.push({ a: dl, b: dl, t: '행사 마감', corp: k[1], title: r['채널'] + ' 취합 마감', st: r['상태'], menu: 'sales' }); }); });
@@ -444,5 +514,5 @@
     return out;
   }
 
-  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, resellDay: resellDay, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
+  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, resellDay: resellDay, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, channel: channel, link: link, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
 });

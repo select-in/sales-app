@@ -1,7 +1,7 @@
 /* 자료 가져오기 — 세 가지 통로, 결과 모양은 같다.
  *  api      : ops.select-in.com 배포판. 로그인(Cloudflare Access) 뒤의 /api 만 부른다. 시트 ID·키는 브라우저에 없다.
  *  artifact : claude.ai 비공개 검증판. 보는 사람 본인의 Google Sheets 연결로 읽기 도구(get_values)만 부른다.
- *             실데이터를 화면 묶음에 넣지 않는다. 화면이 공유돼도 보는 사람의 시트 권한으로만 읽힌다.
+ *             시트 연결 정보는 화면 파일이 아니라 비공개 저장소(ops/config)에서 읽는다. 실데이터를 화면 묶음에 넣지 않는다. 화면이 공유돼도 보는 사람의 시트 권한으로만 읽힌다.
  *  snapshot : 개발용. 내 컴퓨터(localhost)에서만 저장본(tables.json)을 읽는다. */
 var OPS2_DATA = (function () {
   var SERVER = 'Google Sheets', LS = 'ops2.ack', mode = '', mcp = null, db = null, books = null;
@@ -32,14 +32,21 @@ var OPS2_DATA = (function () {
   function init() {
     var c = window.claude;
     if (!c || !c.use) { mode = /^(localhost|127\.|$)/.test(location.hostname) ? 'snapshot' : 'api'; return Promise.resolve(mode); }
-    mode = 'artifact';
-    return Promise.all([wait(c.use('mcp').catch(function () { return null; }), 15000), wait(c.use('db').catch(function () { return null; }), 15000), json('books.json').catch(function () { return null; })]).then(function (r) { mcp = r[0]; db = r[1]; books = r[2]; return mode; });
+    mode = 'artifact'; return connect();
+  }
+  function connect() {
+    var c = window.claude;
+    return Promise.all([wait(c.use('mcp').catch(function () { return null; }), 15000), wait(c.use('db').catch(function () { return null; }), 15000)]).then(function (r) {
+      mcp = r[0]; db = r[1]; if (!db) return mode;
+      return wait(db.doc('ops/config').get(), 10000).then(function (s) { books = s && s.exists ? s.data().books || null : null; }).catch(function () {}).then(function () { return mode; });
+    });
   }
   function snapshot() { return mode === 'snapshot' ? json('tables.json') : Promise.resolve(null); }
   /* 원본별로 하나씩 갱신. 실패한 원본은 err로 표시하고, 다른 원본은 계속 */
-  function live(onPart) {
+  function live(onPart) { return mode === 'artifact' && (!mcp || !books) ? connect().then(function () { return read(onPart); }) : read(onPart); }      // 연결이 늦게 허용돼도 「새로 불러오기」로 다시 붙는다
+  function read(onPart) {
     if (mode === 'api') return Promise.all(['core', 'goods', 'gongu', 'source'].map(function (g) { return json('/api/tables?g=' + g, { credentials: 'same-origin' }).then(function (j) { onPart(j.tables); }); }));
-    if (!mcp || !books) return Promise.reject(new Error('구글시트 연결을 쓸 수 없는 화면이에요'));
+    if (!mcp || !books) return Promise.reject(new Error(!mcp ? '미연동: 이 화면에서 구글시트 연결을 쓸 수 없어요' : '미연동: 시트 연결 정보를 읽지 못했어요'));
     var ids = Object.keys(OPS2_CONTRACT.sources), bad = 0;
     function work() { var id = ids.shift(); if (!id) return Promise.resolve(); return one(id).then(function (t) { var o = {}; o[id] = t; if (t.err) bad++; onPart(o); return bad > 6 ? null : work(); }); }
     return Promise.all([work(), work(), work(), work()]).then(function () { if (bad > 6) throw new Error('구글시트에서 읽지 못했어요'); });
