@@ -1,0 +1,57 @@
+/* 자료 가져오기 — 세 가지 통로, 결과 모양은 같다.
+ *  api      : ops.select-in.com 배포판. 로그인(Cloudflare Access) 뒤의 /api 만 부른다. 시트 ID·키는 브라우저에 없다.
+ *  artifact : claude.ai 비공개 검증판. 보는 사람 본인의 Google Sheets 연결로 읽기 도구(get_values)만 부른다.
+ *  snapshot : 위 둘이 안 될 때 마지막으로 저장해 둔 표(tables.json). 화면에 날짜를 표시한다. */
+var OPS2_DATA = (function () {
+  var SERVER = 'Google Sheets', LS = 'ops2.ack', mode = '', mcp = null, db = null, books = null;
+  function wait(p, ms) { return Promise.race([p, new Promise(function (ok) { setTimeout(function () { ok(null); }, ms); })]); }
+  function json(u, o) { return fetch(u, o).then(function (r) { if (!r.ok) throw Object.assign(new Error('응답 ' + r.status), { status: r.status }); return r.json(); }); }
+  function colName(i) { var s = ''; i++; while (i) { s = String.fromCharCode(65 + (i - 1) % 26) + s; i = Math.floor((i - 1) / 26); } return s; }
+  function values(book, range) {
+    return mcp.callTool(SERVER, 'get_values', { spreadsheetId: books[book], range: range }).then(function (r) { var p = r.payload; if (typeof p === 'string') p = JSON.parse(p); return (p && p.values) || []; });
+  }
+  /* 큰 표는 머리글을 먼저 읽고 필요한 열만 세로로 받아 합친다 */
+  function wide(s) {
+    var q = "'" + s.tab + "'!";
+    return values(s.book, q + 'A1:BZ10').then(function (h) {
+      var H = OPS2_GATE.head(h, s.need), cs = s.cols.filter(function (c) { return H.idx[c] != null; });
+      return Promise.all(cs.map(function (c) { var L = colName(H.idx[c]); return values(s.book, q + L + (H.row + 1) + ':' + L); })).then(function (C) {
+        var n = Math.max.apply(null, C.map(function (x) { return x.length; })), rows = [];
+        for (var i = 0; i < n; i++) rows.push(C.map(function (x) { return x[i] && x[i][0] != null ? x[i][0] : ''; }));
+        var t = OPS2_GATE.project(s, rows); t.rows.forEach(function (r) { r[r.length - 1] += H.row; }); return t;
+      });
+    });
+  }
+  function one(id) {
+    var s = OPS2_CONTRACT.sources[id];
+    var p = s.raw ? values(s.book, "'" + s.tab + "'!" + s.raw).then(function (v) { return OPS2_GATE.project(s, v); }) : id === 'products' ? wide(s) : values(s.book, "'" + s.tab + "'!A1:AZ").then(function (v) { return OPS2_GATE.project(s, v); });
+    return p.catch(function (e) { return { err: e && e.code ? '연결 오류 (' + e.code + ')' : String(e && e.message || e).slice(0, 120) }; }).then(function (t) { t.tab = s.tab; return t; });
+  }
+  function init() {
+    var c = window.claude;
+    if (!c || !c.use) { mode = /^(localhost|127\.|$)/.test(location.hostname) ? 'snapshot' : 'api'; return Promise.resolve(mode); }
+    mode = 'artifact';
+    return Promise.all([wait(c.use('mcp').catch(function () { return null; }), 15000), wait(c.use('db').catch(function () { return null; }), 15000), json('books.json').catch(function () { return null; })]).then(function (r) { mcp = r[0]; db = r[1]; books = r[2]; return mode; });
+  }
+  function snapshot() { return json('tables.json'); }
+  /* 원본별로 하나씩 갱신. 실패한 원본은 err로 표시하고, 다른 원본은 계속 */
+  function live(onPart) {
+    if (mode === 'api') return Promise.all(['core', 'goods', 'gongu', 'source'].map(function (g) { return json('/api/tables?g=' + g, { credentials: 'same-origin' }).then(function (j) { onPart(j.tables); }); }));
+    if (!mcp || !books) return Promise.reject(new Error('구글시트 연결을 쓸 수 없는 화면이에요'));
+    var ids = Object.keys(OPS2_CONTRACT.sources), bad = 0;
+    function work() { var id = ids.shift(); if (!id) return Promise.resolve(); return one(id).then(function (t) { var o = {}; o[id] = t; if (t.err) bad++; onPart(o); return bad > 6 ? null : work(); }); }
+    return Promise.all([work(), work(), work(), work()]).then(function () { if (bad > 6) throw new Error('구글시트에서 읽지 못했어요'); });
+  }
+  function loadAck() {
+    var ls = function () { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (e) { return {}; } };
+    if (mode === 'api') return json('/api/state').then(function (j) { return j.store || {}; });
+    if (db) return wait(db.doc('ops/alerts').get(), 10000).then(function (s) { if (!s) return { store: ls(), ro: true }; return s.exists ? JSON.parse(s.data().json || '{}') : {}; }).then(function (x) { if (x && x.ro) { db = null; return x.store; } return x; }).catch(function () { db = null; return ls(); });
+    return Promise.resolve(ls());
+  }
+  function saveAck(store) {
+    if (mode === 'api') return json('/api/state', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-ops2': '1' }, body: JSON.stringify({ store: store }) });
+    try { localStorage.setItem(LS, JSON.stringify(store)); } catch (e) {}
+    return db ? db.doc('ops/alerts').set({ json: JSON.stringify(store) }) : Promise.resolve();
+  }
+  return { init: init, snapshot: snapshot, live: live, loadAck: loadAck, saveAck: saveAck, mode: function () { return mode; }, canLive: function () { return mode === 'api' || !!(mcp && books); } };
+})();
