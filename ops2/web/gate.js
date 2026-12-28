@@ -4,8 +4,11 @@
 var OPS2_GATE = (function () {
   function key(v) { return String(v == null ? '' : v).replace(/\s+/g, ''); }
   function num(v) { var n = Number(String(v == null ? '' : v).replace(/[,\s원₩]/g, '')); return isFinite(n) ? n : 0; }
-  function head(values, need) {
-    for (var i = 0; i < Math.min(10, values.length); i++) {
+  var CELL_ERR = /^#(REF!|N\/A|ERROR!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!)|^Loading\.\.\./;   // 시트 수식 오류·계산 중 → 값이 아니라 「없음」
+  function acct(v) { return String(v == null ? '' : v).replace(/^'/, '').trim().toLowerCase(); }
+  function head(values, need, scan) {
+    scan = scan || 10;
+    for (var i = 0; i < Math.min(scan, values.length); i++) {
       var seen = {}, idx = {}, cnt = {};
       (values[i] || []).forEach(function (c, j) {
         var k = key(c); if (!k) return;
@@ -17,7 +20,7 @@ var OPS2_GATE = (function () {
         return { row: i, idx: idx };
       }
     }
-    var first = {}; values.slice(0, 10).forEach(function (r) { (r || []).forEach(function (c) { first[key(c)] = 1; }); });
+    var first = {}; values.slice(0, scan).forEach(function (r) { (r || []).forEach(function (c) { first[key(c)] = 1; }); });
     throw new Error('머리글 없음: ' + need.filter(function (k) { return !first[k]; }).join(', '));
   }
   /* 통장 적요: 회사·정산 입금만 이름을 남기고 개인 이름은 가린다 */
@@ -26,26 +29,35 @@ var OPS2_GATE = (function () {
     if (/정산|주식회사|\(주\)|유한|KREAM|poizon|에이블리|퀸잇|옥션|지마켓|롯데온|쿠팡|컴퍼니|커머스/i.test(t)) return t.split(/\s+/).slice(0, /^주식회사|^\(주\)$/.test(t) ? 2 : 1).join(' ');
     return '개인·기타';
   }
-  function project(src, values) {
+  /* ctx.skip = 이중 수집이라 빼야 하는 계정 목록. 저장소에 적지 않고 서버 설정에서 받는다. 설정이 없으면 겹쳐 셀 수 있으므로 실패로 돌려준다 */
+  function project(src, values, ctx) {
     values = values || [];
-    if (src.raw) return { raw: values.map(function (r) { return (r || []).slice(0, 9).map(function (c, j) { return src.tab === '오늘현황' && j === 4 && r[1] === '사방넷' ? '' : c; }); }), n: values.length };
-    var h = head(values, src.need), missing = src.cols.filter(function (c) { return h.idx[c] == null; });
-    var body = values.slice(h.row + 1), allow = src.rowsAllow ? new RegExp(src.rowsAllow) : null, rows = [], total = 0;
+    if (src.raw) {
+      var lim = src.raw.match(/([A-Z])(\d+)$/);
+      return { raw: values.slice(0, +lim[2]).map(function (r) { return (r || []).slice(0, lim[1].charCodeAt(0) - 64).map(function (c) { return CELL_ERR.test(String(c)) ? '' : c; }); }), n: values.length };
+    }
+    var skip = src.skip ? ctx && ctx.skip : [];
+    if (!Array.isArray(skip)) throw new Error('이중 수집 제외 계정 설정 없음');
+    skip = skip.map(acct);
+    var h = head(values, src.need, src.scan), missing = src.cols.filter(function (c) { return h.idx[c] == null; });
+    var body = values.slice(h.row + 1), allow = src.rowsAllow ? new RegExp(src.rowsAllow) : null, rows = [], total = 0, cellErr = 0, skipped = 0;
     body.forEach(function (r, i) {
       if (!r || !r.some(function (x) { return x !== '' && x != null; })) return;
       total++;
       if (allow && !allow.test(String(r[h.idx[src.cols[0]]]))) return;
+      if (src.skip && r[h.idx[src.skip.when[0]]] === src.skip.when[1] && skip.indexOf(acct(r[h.idx[src.skip.col]])) >= 0) { skipped++; return; }
       if (src.rowsWhere === 'goods') {
         var g = function (k) { return r[h.idx[k]]; };
         var live = g('재고관리') === 'Y' && !g('연결원본') && num(g('재고')) !== 0;
         if (!live && g('사방넷상태') !== '사방넷없음') return;
       }
-      var out = src.cols.map(function (c) { var v = h.idx[c] == null ? '' : r[h.idx[c]]; return v == null ? '' : v; });
+      var out = src.cols.map(function (c) { var v = h.idx[c] == null ? '' : r[h.idx[c]]; if (v == null) return ''; if (CELL_ERR.test(String(v))) { cellErr++; return ''; } return v; });
       if (src.mask === 'bank') out[src.cols.indexOf('적요')] = bankMemo(out[src.cols.indexOf('적요')]);
       out.push(h.row + 2 + i); rows.push(out);           // 마지막 칸 = 시트 행 번호 (근거 표시용)
     });
-    return { cols: src.cols.concat(['_row']), rows: rows, n: total, missing: missing };
+    if (src.must && !total) throw new Error('표가 비어 있음 (0행)');   // 0원이 아니라 수집 실패로 본다
+    return { cols: src.cols.concat(['_row']), rows: rows, n: total, missing: missing, cellErr: cellErr, skipped: skipped };
   }
-  return { key: key, num: num, head: head, project: project, bankMemo: bankMemo };
+  return { key: key, num: num, acct: acct, head: head, project: project, bankMemo: bankMemo };
 })();
 if (typeof module !== 'undefined') module.exports = OPS2_GATE;

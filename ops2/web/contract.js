@@ -1,7 +1,7 @@
 // 자동 생성 — contract.json / server/Gate.gs 를 고친 뒤 node ops2/tools/build.mjs
 var OPS2_CONTRACT = {
- "version": "2.0.0-alpha.1",
- "note": "OPS 2.0이 읽는 원본 목록. 전부 읽기 전용. book 값은 서버 스크립트 속성 이름이며 실제 시트 ID는 저장소에 적지 않는다. need=없으면 오류, cols=내보낼 열(여기 없는 열은 화면으로 보내지 않음).",
+ "version": "2.0.0-alpha.2",
+ "note": "OPS 2.0이 읽는 원본 목록. 전부 읽기 전용. book 값은 서버 스크립트 속성 이름이며 실제 시트 ID는 저장소에 적지 않는다. need=없으면 오류, cols=내보낼 열(여기 없는 열은 화면으로 보내지 않음). range=읽을 범위, scan=머리글을 찾을 줄 수, must=0행이면 실패로 봄, skip=이중 수집 계정 제외(계정 목록은 서버 설정에만 둔다).",
  "books": {
   "SALES": "데일리 매출판",
   "OPSDB": "셀렉트인 OPS DB",
@@ -40,12 +40,54 @@ var OPS2_CONTRACT = {
     "비고",
     "플랫폼(자동)"
    ],
-   "group": "core"
+   "group": "core",
+   "skip": {
+    "col": "쇼핑몰ID",
+    "when": [
+     "채널",
+     "사방넷"
+    ]
+   },
+   "must": true
   },
   "today": {
    "book": "SALES",
    "tab": "오늘현황",
-   "raw": "A1:I500",
+   "range": "A1:I500",
+   "scan": 20,
+   "need": [
+    "기준",
+    "채널",
+    "법인",
+    "플랫폼",
+    "건수",
+    "매출",
+    "날짜"
+   ],
+   "cols": [
+    "기준",
+    "채널",
+    "법인",
+    "플랫폼",
+    "쇼핑몰ID",
+    "건수",
+    "매출",
+    "갱신시각",
+    "날짜"
+   ],
+   "skip": {
+    "col": "쇼핑몰ID",
+    "when": [
+     "채널",
+     "사방넷"
+    ]
+   },
+   "group": "core"
+  },
+  "todayHead": {
+   "book": "SALES",
+   "tab": "오늘현황",
+   "raw": "A1:F9",
    "group": "core"
   },
   "dash": {
@@ -94,7 +136,8 @@ var OPS2_CONTRACT = {
     "비고",
     "수집일시"
    ],
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "bank": {
    "book": "OPSDB",
@@ -106,6 +149,7 @@ var OPS2_CONTRACT = {
     "적요"
    ],
    "cols": [
+    "ID",
     "법인",
     "통장",
     "일자",
@@ -115,7 +159,8 @@ var OPS2_CONTRACT = {
     "매칭"
    ],
    "mask": "bank",
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "config": {
    "book": "OPSDB",
@@ -130,7 +175,8 @@ var OPS2_CONTRACT = {
     "수정일"
    ],
    "rowsAllow": "^(krm_synced_|pzn_synced_|sbn_stock_at|sbr_synced|sbc_synced|mc_sent_|mc_wait_)",
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "sbn": {
    "book": "OPSDB",
@@ -144,13 +190,15 @@ var OPS2_CONTRACT = {
     "쇼핑몰",
     "로그인ID",
     "마지막주문수집",
+    "주문수집결과",
     "마지막클레임수집",
     "스케줄러사용",
     "스케줄재고송신",
     "메시지",
     "동기화"
    ],
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "kream": {
    "book": "OPSDB",
@@ -176,7 +224,8 @@ var OPS2_CONTRACT = {
     "정산일",
     "지급예정일"
    ],
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "poizon": {
    "book": "OPSDB",
@@ -202,7 +251,8 @@ var OPS2_CONTRACT = {
     "주문일",
     "발송기한"
    ],
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "kinv": {
    "book": "OPSDB",
@@ -253,9 +303,11 @@ var OPS2_CONTRACT = {
     "셀러입금",
     "최종정산액#2",
     "내부정산체크",
-    "셀렉트인최종매출"
+    "셀렉트인최종매출",
+    "고유ID"
    ],
-   "group": "core"
+   "group": "core",
+   "must": true
   },
   "b2cG": {
    "book": "B2C",
@@ -327,7 +379,8 @@ var OPS2_CONTRACT = {
     "연결원본"
    ],
    "rowsWhere": "goods",
-   "group": "goods"
+   "group": "goods",
+   "must": true
   },
   "raw": {
    "book": "OPSDB",

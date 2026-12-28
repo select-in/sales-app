@@ -1,0 +1,8 @@
+# 실데이터·시트 연결 정보는 저장소에 올리지 않는다 (저장소가 공개)
+tables.json
+books.json
+snap*.json
+*.xlsx
+*.csv
+*.pdf
+*.png

@@ -5,4 +5,5 @@ const d = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), r = f =
 const c = JSON.stringify(JSON.parse(r('contract.json')), null, 1), H = '// 자동 생성 — contract.json / server/Gate.gs 를 고친 뒤 node ops2/tools/build.mjs\n';
 w('web/contract.js', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('server/Contract.gs', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('web/gate.js', H + r('server/Gate.gs'));
 const [, , out, tables, books] = process.argv;
+if (out && path.resolve(out).startsWith(path.resolve(d, '..') + path.sep)) throw new Error('미리보기 묶음은 저장소 밖에 만드세요');
 if (out) { fs.mkdirSync(out, { recursive: true }); for (const f of ['index.html', 'app.js', 'core.js', 'data.js', 'gate.js', 'contract.js']) fs.copyFileSync(path.join(d, 'web', f), path.join(out, f)); if (tables) fs.copyFileSync(tables, path.join(out, 'tables.json')); if (books) fs.copyFileSync(books, path.join(out, 'books.json')); }
