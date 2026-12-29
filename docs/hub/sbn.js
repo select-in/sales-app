@@ -5,7 +5,7 @@
  * - 창을 켜두면 5분마다 재고·주문수집 상태, 1시간마다 등록 현황을 다시 가져옴
  * - 빠르게: 단품 페이지·주문수집 상태를 한꺼번에 읽고, 저장도 동시에 보냄 */
 (function () {
-  if (!/sbadmin\d*\.sabangnet\.co\.kr$/.test(location.hostname)) { alert('사방넷 관리자(sbadmin) 화면에서 실행해 주세요'); return; }
+  if (!/sbadmin\d*\.sabangnet\.co\.kr$/.test(location.hostname)) { var adm = 'https://sbadmin11.sabangnet.co.kr/#/order/order-confirm'; if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 사방넷 관리자를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
   if (window.__opsSbn) { window.__opsSbn.show(); return; }
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
   var EVERY = 5 * 60 * 1000, REG_EVERY = 60 * 60 * 1000, hubWin = null, timer = null, busy = false;

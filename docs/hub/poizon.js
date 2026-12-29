@@ -4,7 +4,7 @@
  * - 로그인 정보·서명 값은 건드리지 않음. 포이즌 화면이 스스로 불러온 데이터만 읽음 (조회 전용)
  * - 창을 켜두면 10분마다 자동으로 다시 가져옴 */
 (function () {
-  if (!/(^|\.)seller\.poizon\.com$/.test(location.hostname)) { alert('포이즌 판매자센터(seller.poizon.com)에서 실행해 주세요'); return; }
+  if (!/(^|\.)seller\.poizon\.com$/.test(location.hostname)) { var adm = 'https://seller.poizon.com/main/bid/freely'; if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 포이즌 판매자센터를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
   if (window.__opsPzn) { window.__opsPzn.show(); return; }
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
   var EVERY = 10 * 60 * 1000, hubWin = null, timer = null, busy = false;

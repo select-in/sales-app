@@ -3,7 +3,7 @@
  * - 로그인 정보는 저장하지 않음. 크림 화면의 로그인 세션을 그대로 사용 (읽기 전용 조회만)
  * - 창을 켜두면 10분마다 자동으로 다시 가져옴 */
 (function () {
-  if (!/(^|\.)partner\.kream\.co\.kr$/.test(location.hostname)) { alert('크림 판매자센터(partner.kream.co.kr)에서 실행해 주세요'); return; }
+  if (!/(^|\.)partner\.kream\.co\.kr$/.test(location.hostname)) { var adm = 'https://partner.kream.co.kr/'; if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 크림 판매자센터를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
   if (window.__opsKrm) { window.__opsKrm.show(); return; }
   var API = 'https://partner-api.kream.co.kr/api/v1/';
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
