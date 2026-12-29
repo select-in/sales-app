@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - run: node ops2/tools/build.mjs && git diff --exit-code -- ops2
-      - run: node --test ops2/test/core.test.mjs ops2/test/auth.test.mjs ops2/test/release.test.mjs ops2/test/gas.test.mjs ops2/test/qa5.test.mjs
+      - run: node --test ops2/test/core.test.mjs ops2/test/auth.test.mjs ops2/test/release.test.mjs ops2/test/gas.test.mjs ops2/test/qa5.test.mjs ops2/test/seller.test.mjs
       - run: mkdir -p /tmp/wr && cd /tmp/wr && npm init -y >/dev/null && npm i --ignore-scripts=false miniflare@4.20260730.0 wrangler@4.177.0
       - run: OPS_WRANGLER_DIR=/tmp/wr node ops2/test/edge.mjs
   deploy:

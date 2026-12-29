@@ -32,7 +32,9 @@ a{color:var(--sage-d)}
 .seg{display:inline-flex;background:#ECEFED;border-radius:9px;padding:3px}.seg button{padding:6px 13px;border-radius:7px;white-space:nowrap;min-height:34px}.seg button[aria-pressed=true]{background:#fff;font-weight:700;box-shadow:0 1px 2px #0001}
 .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;min-height:36px;white-space:nowrap}.btn[disabled]{opacity:.5}
 .subs{display:flex;gap:18px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto;scrollbar-width:none}.subs button{flex:none;padding:9px 0;white-space:nowrap;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}.subs button[aria-current=true]{color:var(--ink);font-weight:700;border-color:var(--sage)}
-.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.full{grid-column:1/-1}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}.full{grid-column:1/-1}.g2>.card{display:flex;flex-direction:column}.g2>.card>.note:last-child{margin-top:auto;padding-top:10px}
+.fh{align-items:center}.fold{font:inherit;min-height:32px;display:inline-flex;align-items:center;gap:8px}.fold::before{content:"";width:7px;height:7px;border:solid var(--sub);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}.fold[aria-expanded=true]::before{transform:rotate(45deg) translate(-2px,-2px)}
+.srf{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}.srf label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--sub)}.srf label:first-child{flex:1 1 260px}.srf input,.srf select{color:var(--ink);font-size:14px;width:100%}.go1{background:var(--sage-d);border-color:var(--sage-d);color:#fff;font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}.card>header{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;flex-wrap:wrap}.card>header .r{margin-left:auto}
 .kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .kpi>*{padding:14px 18px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;display:block;width:calc(100% + 1px)}
@@ -62,7 +64,7 @@ details summary{cursor:pointer;color:var(--sub);padding:8px 0;font-size:13px}
  .top h1{width:100%}.pc{display:none!important}.mo{display:block!important}.cal button{min-height:46px;padding:4px}.cal i{height:4px;font-size:0;border-left-width:0;background:var(--sage);border-radius:2px;padding:0;flex:none}.cal i.m{background:#C29A4B}.cal i.p{background:#CBD4CE}
  td{padding:8px 6px}.top .btn{margin-left:auto}
 }
-@media(max-width:600px){table{font-size:13px}td{padding:8px 4px}td.t{min-width:84px}td.n{letter-spacing:-.02em}.tight td.n,.tight th.n{font-size:11.5px;padding-left:2px;padding-right:2px}.tight td,.tight th{padding-left:2px;padding-right:2px}td.c{white-space:normal}}
+@media(max-width:600px){.srf>*,.srf label:first-child{flex:1 1 100%}.srf label:nth-of-type(n+3){flex:1 1 calc(50% - 5px)}.srf input,.srf select{font-size:16px}table{font-size:13px}td{padding:8px 4px}td.t{min-width:84px}td.n{letter-spacing:-.02em}.tight td.n,.tight th.n{font-size:11.5px;padding-left:2px;padding-right:2px}.tight td,.tight th{padding-left:2px;padding-right:2px}td.c{white-space:normal}}
 </style>
 <div class="app">
  <div class="side"><div class="brand">SELECT-IN OPS<small>2.0 검증판</small></div><nav class="nav" id="nav" aria-label="메뉴"></nav></div>

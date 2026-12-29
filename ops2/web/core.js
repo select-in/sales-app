@@ -497,6 +497,77 @@
     var ok = function (p) { return p.cost > 0; };
     return { all: P, pos: pos, qty: sum(pos, function (p) { return p.stock; }), value: sum(pos.filter(ok), function (p) { return p.stock * p.cost; }), noCost: pos.filter(function (p) { return !ok(p); }), loss: pos.filter(function (p) { return ok(p) && p.price > 0 && p.price < p.cost; }), minus: L.filter(function (p) { return p.stock < 0; }), dupBar: Object.keys(bars).filter(function (k) { return bars[k].length > 1; }).map(function (k) { return bars[k]; }), lost: P.filter(function (p) { return p.st === '사방넷없음'; }) };
   }
+  /* ---------- 셀러 분석 ----------
+   * 인스타그램을 직접 조회하지 않는다. 우리 일정시트(실제로 진행한 공구)와 모니터링 시트(누군가 보고 옮겨 적은 공개 게시물)만 읽어 계정 하나의 이력을 묶는다.
+   * 자료에 없는 것은 「공구를 안 했다」가 아니라 「우리 자료에 없음」이다. 판매량·매출·팔로워를 추정하지 않는다. */
+  var IG_RESERVED = /^(p|reel|reels|tv|stories|explore|accounts|direct|about|developer|legal|web|api|graphql|share)$/;
+  function igHandle(v) {
+    var t = String(v == null ? '' : v).trim(), m; if (!t) return { err: '인스타그램 프로필 주소나 @계정을 넣어 주세요' };
+    if (/^(https?:\/\/)?([\w-]+\.)*instagram\.com(?=[\/?#]|$)/i.test(t)) { m = t.replace(/^(https?:\/\/)?(www\.|m\.)?/i, '').match(/^instagram\.com\/([^\/?#]+)(?:[\/?#]|$)/i); if (!m) return { err: '프로필 주소가 아니에요' }; t = m[1]; if (IG_RESERVED.test(t.toLowerCase())) return { err: '게시물이 아니라 프로필 주소를 넣어 주세요 (instagram.com/계정)' }; }
+    else if (/[\/:]/.test(t)) return { err: '인스타그램 주소만 넣을 수 있어요' };
+    t = t.replace(/^@/, '').toLowerCase(); return /^[a-z0-9._]{1,30}$/.test(t) && !/^\.|\.$|\.\./.test(t) ? { id: t } : { err: '인스타그램 계정 이름 형식이 아니에요' };
+  }
+  function igId(v) { return igHandle(v).id || ''; }
+  var CATS = [['식품', /국밥|도산회관|상국이네|볶음밥|주먹밥|갈비|가든|고기|막창|만두|김치|떡|빵|과일|밀키트|간식|아이스크림|커피|음료|식품|요리/], ['건강기능식품', /영양제|유산균|콜라겐|비타민|홍삼|오메가|건기식|다이어트/], ['생활·탈취', /탈취|바스(?!켓)|세제|세탁|섬유|방향|핫팩|샤워타올|생리대|휴지|물티슈|해피문데이/], ['뷰티', /선크림|수분크림|크림팩|화장품|세럼|앰플|마스크|시트팩|샴푸|클렌|고데기|뷰티|드라이기|두피|보로탈코/], ['리빙·주방', /냄비|프라이팬|그릇|주방|침구|이불|수납|커튼|매트|텀블러|쌀통/], ['소형가전', /가습기|청소기|에어프라이어|선풍기|제습기|가전/], ['육아', /아기|유아|기저귀|육아|키즈/], ['패션·잡화', /스투시|폴로|랄프로렌|꼼데|파타고니아|아미(?!노)|이자벨|메르시|세인트제임스|가니|아크테릭스|아크네|비비안|휴먼메이드|메종|자크|오니츠카|타미|잔스포츠|칼하트|어그|목도리|머플러|볼캡|모자|백팩|가방|니트|후드|신발|의류|속옷|선글라스|반팔|디젤|데우스|베이프/]];
+  /* 상품 이름으로 먼저 보고, 못 나누면 설명글로 본다(「폴로 크림색 니트」가 화장품이 되지 않게) */
+  function catOf(t, more) { for (var i = 0; i < CATS.length; i++) if (CATS[i][1].test(t || '')) return CATS[i][0]; return more ? catOf(more) : '미분류'; }
+  /* 이름에 들어 있는 브랜드. 같은 브랜드의 다른 상품도 「중복」으로 알려주기 위해 쓴다 */
+  var BRANDS = [['폴로', /폴로|랄프로렌/], ['잔스포츠', /잔스포츠/], ['칼하트', /칼하트/], ['타미힐피거', /타미/], ['캘빈클라인', /캘빈|(^|[^a-z])ck/i], ['어그', /어그/], ['스투시', /스투시/], ['꼼데가르송', /꼼데/], ['아미', /아미(?!노)/], ['파타고니아', /파타고니아/], ['아크테릭스', /아크테릭스/], ['아크네', /아크네/], ['세인트제임스', /세인트제임스/], ['이자벨마랑', /이자벨/], ['비비안웨스트우드', /비비안/], ['휴먼메이드', /휴먼메이드/], ['디젤', /디젤/]];
+  function brandOf(t) { for (var i = 0; i < BRANDS.length; i++) if (BRANDS[i][1].test(t || '')) return BRANDS[i][0]; return ''; }
+  function plain(t) { return String(t || '').replace(/\(.*?\)/g, '').replace(/\s*\d+\s*차\s*/g, ' ').trim(); }
+  var BRAND_SAME = { '폴로랄프로렌': '폴로', '랄프로렌': '폴로', '아크네스튜디오': '아크네', '꼼데': '꼼데가르송' };
+  function brandKey(t) { var k = String(t || '').replace(/\(.*?\)/g, '').replace(/\d+\s*차/g, '').replace(/[\s·]/g, '').toLowerCase(); return BRAND_SAME[k] || k; }
+  function sellerIds(T) { var o = {}, put = function (v, n) { var id = igId(v); if (id) o[id] = o[id] || n || ''; }; objs(T, 'events').forEach(function (r) { if (/instagram\.com/.test(r['셀러링크'])) put(r['셀러링크'], String(r['셀러명'] || '').trim()); }); objs(T, 'pipeline').forEach(function (r) { put(r['인스타그램주소'], r['셀러명']); }); ['igBrand', 'igTrack', 'igSeller'].forEach(function (k) { objs(T, k).forEach(function (r) { put(r['계정']); }); }); return Object.keys(o).sort().map(function (id) { return { id: id, name: o[id] }; }); }
+  function seasonOf(d) { var m = +d.slice(5, 7); return m >= 3 && m <= 5 ? '봄' : m >= 6 && m <= 8 ? '여름' : m >= 9 && m <= 11 ? '가을' : '겨울'; }
+  function sellerReport(T, input, from, to, today) {
+    var h = igHandle(input); if (h.err) return { err: h.err }; from = ymd(from); to = ymd(to); if (!from || !to) return { err: '기간의 날짜를 확인해 주세요' }; if (from > to) return { err: '시작일이 종료일보다 늦어요' }; if (to > today) to = today; if (from > to) return { err: '아직 오지 않은 기간이에요' }; if (diff(to, from) > 366) return { err: '한 번에 1년까지만 볼 수 있어요' };
+    var id = h.id, R = { id: id, from: from, to: to, src: [], camps: [], plan: [], off: [], unsure: [], memo: [], offers: [], outside: 0 }, inP = function (d) { return d >= from && d <= to; };
+    // ① 우리 공구: 링크가 이 계정인 행. 링크가 없는 행은 같은 셀러명이 이 계정에만 연결될 때만, 그렇다고 표시해서 넣는다
+    var G = bad(T, 'events') ? [] : gongu(T, today), own = {}, other = {}; G.forEach(function (g) { var k = igId(/instagram\.com/.test(g.link) ? g.link : ''); if (k && g.sk) (k === id ? own : other)[g.sk] = 1; });
+    var mine = G.filter(function (g) { var k = igId(/instagram\.com/.test(g.link) ? g.link : ''); return k ? k === id : g.sk && own[g.sk] && !other[g.sk]; }), E = [];
+    mine.forEach(function (g) {
+      var name = g.title.slice(g.title.lastIndexOf('/') + 1).trim() || g.title, byName = !igId(/instagram\.com/.test(g.link) ? g.link : ''), x = { name: plain(name) || name, br: brandOf(name), key: brandKey(name), cat: catOf(name, g.brand), from: g.a, to: g.b, own: true, byName: byName, sales: g.sales, posts: [], row: g.row, st: '' };
+      if (!g.a) { x.st = '날짜 확인 필요'; R.unsure.push(x); return; } if (!inP(g.a) && !(g.a > today)) { R.outside++; return; }
+      if (g.off) { x.st = '취소·미진행'; R.off.push(x); } else if (g.a > today) { x.st = '예정'; R.plan.push(x); } else if (/진행완료|정산예정|공구.?확정/.test(g.st)) { x.st = g.on ? '진행 중' : '진행 확인'; E.push(x); } else { x.st = '확정 여부 확인 필요 (' + (g.st || '빈칸') + ')'; R.unsure.push(x); }
+    });
+    // ② 공개 게시물 기록: 같은 게시물·브랜드는 한 번만. 예고만 있는 것은 진행으로 세지 않는다
+    var seen = {}, P = [], all = objs(T, 'igBrand').filter(function (r) { return igId(r['계정']) === id; }), dup = 0; R.noDate = 0;
+    all.forEach(function (r) {
+      var d = ymd(r['게시일']), u = String(r['게시물링크'] || '').trim(), sc = (u.match(/\/(?:p|reel|tv)\/([\w-]+)/) || [])[1] || ''; if (!d) { R.noDate++; return; } if (!inP(d)) { R.outside++; return; }
+      String(r['브랜드'] || '').split('/').map(function (b) { return b.trim(); }).filter(Boolean).forEach(function (b) { var k = brandKey(b), q = (sc || d + r['내용요약']) + '|' + k; if (seen[q]) { dup++; return; } seen[q] = 1; P.push({ name: b, br: brandOf(b) || k, key: k, cat: catOf(b, r['내용요약']), d: d, url: /^https:\/\/(www\.)?instagram\.com\//.test(u) ? u : '', sc: sc, like: nul(r['좋아요']), text: r['내용요약'], st: String(r['공구상태'] || ''), fw: r['팔로워'] }); });
+    });
+    var live1 = P.filter(function (p) { return /오픈|진행|마감/.test(p.st); }).sort(function (a, b) { return a.d < b.d ? -1 : 1; }), pre = P.filter(function (p) { return !/오픈|진행|마감/.test(p.st); });
+    // 같은 브랜드 게시물이 10일 안에 이어지면 한 번의 공구로 묶는다(추정). 우리 공구 기간과 겹치면 우리 공구에 붙이고 따로 세지 않는다
+    var ig = []; live1.forEach(function (p) {
+      var e = E.filter(function (x) { return (x.key === p.key || x.br === p.br || x.key.indexOf(p.key) >= 0) && p.d >= add(x.from, -7) && p.d <= add(x.to || x.from, 3); })[0]; if (e) { e.posts.push(p); return; }
+      var c = ig.filter(function (x) { return x.key === p.key && diff(p.d, x.to) <= 10; }).pop(); if (c) { c.to = p.d; c.posts.push(p); if (c.cat === '미분류') c.cat = p.cat; } else ig.push({ name: p.name, br: p.br, key: p.key, cat: p.cat, from: p.d, to: p.d, own: false, sales: null, posts: [p], st: '게시물로 확인' });
+    });
+    R.pre = pre.filter(function (p) { return !live1.some(function (q) { return q.key === p.key && Math.abs(diff(q.d, p.d)) <= 14; }); });
+    var endOf = function (c) { var e = c.to || c.from; return e > today ? today : e; };      // 진행 중인 공구의 끝나는 날은 아직 오지 않았다
+    R.camps = E.concat(ig).sort(function (a, b) { return a.from < b.from ? 1 : -1; });
+    var by = group(R.camps, function (c) { return c.key; }); R.brands = Object.keys(by).map(function (k) { var L = by[k], ps = [].concat.apply([], L.map(function (c) { return c.posts; })), lk = ps.map(function (p) { return p.like; }).filter(function (v) { return v != null; }); return { name: L[0].name, cat: L[0].cat, n: L.length, own: L.filter(function (c) { return c.own; }).length, last: L.map(endOf).sort().pop(), posts: ps.length, likeN: lk.length, like: lk.length ? Math.round(sum(lk, function (v) { return v; }) / lk.length) : null, seasons: Object.keys(group(L, function (c) { return seasonOf(c.from); })) }; }).sort(function (a, b) { return b.n - a.n || (a.last < b.last ? 1 : -1); });
+    R.last = R.camps.map(endOf).sort().pop() || ''; var tally = function (f) { var g = group(R.camps, f); return Object.keys(g).map(function (k) { return { name: k, n: g[k].length }; }).sort(function (a, b) { return b.n - a.n; }); }; R.cats = tally(function (c) { return c.cat; }); R.seasons = tally(function (c) { return seasonOf(c.from); });
+    var fw = all.map(function (r) { return { d: ymd(r['게시일']), v: String(r['팔로워'] || '').trim(), src: '모니터링' }; }).concat(objs(T, 'igSeller').filter(function (r) { return igId(r['계정']) === id; }).map(function (r) { return { d: ymd(r['발견일']), v: String(r['팔로워수'] || '').trim(), src: '신규 발굴' }; })).filter(function (x) { return x.v; }).sort(function (a, b) { return a.d < b.d ? 1 : -1; }); R.fw = fw[0] || null;
+    var LP = P.filter(function (p) { return p.like != null; }); R.eng = { posts: Object.keys(group(P, function (p) { return p.sc || p.d + p.text; })).length, likes: LP.length, dup: dup };
+    R.memo = objs(T, 'igSeller').filter(function (r) { return igId(r['계정']) === id; }).map(function (r) { return { d: ymd(r['발견일']), cat: r['카테고리'], text: r['공구상품·브랜드'], url: /^https:\/\/(www\.)?instagram\.com\//.test(r['근거게시물']) ? r['근거게시물'] : '', st: r['상태'] }; });
+    objs(T, 'pipeline').forEach(function (r) { if (igId(r['인스타그램주소']) === id) R.offers.push({ what: r['제안제품'], how: r['영업경로'], from: '셀러 영업', sure: true }); });
+    objs(T, 'inpock').forEach(function (r) { if (String(r['인스타계정'] || '').trim() ? igId(r['인스타계정']) === id : String(r['인포크계정'] || '').replace(/\(.*$/, '').trim().toLowerCase() === id) R.offers.push({ what: [r['브랜드'], r['상품명']].filter(Boolean).join(' '), how: r['구분'], from: '인포크', at: r['발송일시'] || r['최근채팅일(원문)'], sure: !!String(r['인스타계정'] || '').trim() }); });
+    // 자료마다 언제부터 언제까지 있는지. 자료 전체의 범위라, 이 계정을 그동안 빠짐없이 봤다는 뜻은 아니다
+    var span = function (k, name, D, n, note) { D = D.filter(function (d) { return d && d <= today; }).sort(); var a = D[0] || '', b = D[D.length - 1] || '', st = bad(T, k) ? '수집 불가' : !a ? '자료 없음' : b < from || a > to ? '이 기간 자료 없음' : a > from || b < add(to, -7) ? '기간 일부만' : '기간 있음'; R.src.push({ name: name, st: st, from: a, to: b, n: bad(T, k) ? null : n, note: bad(T, k) ? (T[k] && T[k].err) || '읽지 못함' : note }); };
+    span('events', '우리 공구 일정시트', G.map(function (g) { return g.a; }), mine.filter(function (g) { return g.a && inP(g.a); }).length, '셀렉트인이 진행한 공구만 있음');
+    span('igBrand', '브랜드 모니터링 (공개 게시물)', objs(T, 'igBrand').map(function (r) { return ymd(r['게시일']); }), R.eng.posts, '정해 둔 브랜드 검색어에 걸린 게시물만 있음. 이 셀러의 모든 공구가 아님');
+    span('igSeller', '신규 셀러 발굴', objs(T, 'igSeller').map(function (r) { return ymd(r['발견일']); }), R.memo.length, '발견 당시 메모. 진행 횟수에 넣지 않음');
+    R.src.push({ name: '인스타그램 공식 API', st: '미연동', from: '', to: '', n: null, note: '연결 전이라 최근 1년 게시물 전체는 볼 수 없음' });
+    R.found = mine.length + all.length + R.memo.length + R.offers.length > 0; R.whole = false;
+    // 제안 후보: 우리가 최근 1년 다룬 상품. 판매 예측이 아니라 이력 근거만 말한다
+    var N = R.camps.length, seenP = {}; R.cand = []; G.filter(function (g) { return !g.off && g.a && g.a >= add(today, -365); }).sort(function (a, b) { return a.a < b.a ? 1 : -1; }).forEach(function (g) {
+      var name = plain(g.title.slice(g.title.lastIndexOf('/') + 1)), k = brandKey(name), br = brandOf(name); if (!k || seenP[k]) return; seenP[k] = 1;
+      var near = function (c) { return c.key === k || (!!br && c.br === br); }, sameP = function (c) { return c.key === k; }, S0 = R.camps.filter(near), pl = R.plan.filter(near), of = R.offers.filter(function (o) { return brandKey(o.what).indexOf(k) >= 0; }), cat = catOf(name, g.brand), same = cat === '미분류' ? 0 : R.camps.filter(function (c) { return c.cat === cat; }).length, last = S0.map(endOf).sort().pop() || '', word = S0.some(sameP) ? '같은 상품' : '같은 브랜드', why = [], lv;
+      if (pl.length) { lv = '이미 예정'; why.push(md(pl[0].from) + ' 일정이 잡혀 있음'); } else if (last && diff(today, last) <= 90) { lv = '중복 주의'; why.push(word + ' 공구를 ' + md(last) + (last === today ? ' 현재 진행 중' : '까지 진행')); } else if (N < 3) { lv = '판단 불가'; why.push('확인된 공구가 ' + N + '회뿐'); } else if (cat === '미분류') { lv = '판단 불가'; why.push('상품 카테고리를 나누지 못함'); } else { lv = same >= 2 && same / N >= 0.3 ? '근거 많음' : same ? '근거 조금' : '근거 없음'; why.push(cat + ' 공구 ' + N + '회 중 ' + same + '회'); if (last) why.push(word + ' 이력 ' + S0.length + '회, 마지막 ' + last); }
+      if (of.length) why.push('제안 이력 ' + of.length + '건'); R.cand.push({ name: name, cat: cat, lv: lv, why: why });
+    });
+    var O = ['근거 많음', '근거 조금', '중복 주의', '이미 예정', '근거 없음', '판단 불가']; R.cand.sort(function (a, b) { return O.indexOf(a.lv) - O.indexOf(b.lv); }); return R;
+  }
   /* 회전·추가 사입: 월마감RAW(사방넷 주문) 기간의 판매수량 ÷ 일수 → 지금 재고로 며칠. 회수(반품) 행은 뺀다 */
   function turnover(T, G) {
     var R = objs(T, 'raw').filter(function (r) { return /^주문/.test(r['상태구분']); }), ds = R.map(function (r) { return String(r['주문일']); }).filter(function (d) { return /^\d{8}$/.test(d); }).sort(); if (!ds.length) return { rows: [], dead: [], from: '', to: '' };
@@ -687,5 +758,5 @@
     return out;
   }
 
-  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, rangeOf: rangeOf, dayBasis: dayBasis, resellDay: resellDay, yearly: yearly, sureGap: sureGap, kreamBasis: kreamBasis, lostRows: lostRows, sdate: sdate, invoice: invoice, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, channel: channel, link: link, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
+  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, igHandle: igHandle, sellerIds: sellerIds, sellerReport: sellerReport, brandKey: brandKey, catOf: catOf, rangeOf: rangeOf, dayBasis: dayBasis, resellDay: resellDay, yearly: yearly, sureGap: sureGap, kreamBasis: kreamBasis, lostRows: lostRows, sdate: sdate, invoice: invoice, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, channel: channel, link: link, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
 });
