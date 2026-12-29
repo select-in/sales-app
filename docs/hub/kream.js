@@ -8,6 +8,7 @@
   var API = 'https://partner-api.kream.co.kr/api/v1/';
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
   var EVERY = 10 * 60 * 1000, hubWin = null, timer = null, busy = false, first = true;
+  var W = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
 
   /* ---------- 화면 ---------- */
@@ -17,6 +18,7 @@
     '<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px">계정 <select id="oka" style="flex:1;padding:4px 6px;border:1px solid #ccc;border-radius:6px"><option>겐더샵</option><option>셀렉트인</option></select></label>' +
     '<label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="okauto" checked> 창 켜두면 10분마다 자동</label>' +
     '<div id="okchk" style="border:1px solid #e3c77a;background:#fff9e8;border-radius:8px;padding:8px;margin-bottom:8px;white-space:pre-line"></div>' +
+    '<button id="oksw" style="display:none;margin-bottom:8px;width:100%;padding:7px;border:1px solid #1f7a52;border-radius:8px;background:#fff;color:#1f7a52;font-weight:600;cursor:pointer"></button>' +
     '<div id="okm" style="background:#f4f7f5;border-radius:8px;padding:8px;min-height:36px;white-space:pre-line">준비됐어요</div>' +
     '<button id="okgo" style="margin-top:8px;width:100%;padding:8px;border:0;border-radius:8px;background:#1f7a52;color:#fff;font-weight:600;cursor:pointer">지금 동기화</button>';
   document.body.appendChild(box);
@@ -201,6 +203,8 @@
     return whoAmI().then(function (em) {
       if (!em) throw new Error('크림 로그인 정보를 확인할 수 없어요');
       var map = acctMap(), sel = $('oka').value;
+      if (want && map[em] && map[em] !== want) { setCur(map[em]); throw new Error('아직 「' + map[em] + '」 로그인이에요. 「' + want + '」 계정으로 로그인해 주세요'); }
+      setCur(map[em] || '');
       if (map[em] && map[em] !== sel) {
         if (ev) throw new Error('이 크림 로그인(' + em.replace(/(.{3}).*@/, '$1***@') + ')은 「' + map[em] + '」 계정으로 연결돼 있어요. 계정을 「' + map[em] + '」로 바꿔 주세요');
         $('oka').value = map[em];
@@ -214,33 +218,79 @@
       $('oka').title = em;
     });
   }
+
+  /* 크림 로그인 여부 · 로그아웃 (크림 화면이 쓰는 로그아웃 신호를 그대로 보냄 → 새로고침 없이 로그인 화면으로) */
+  function isOut() { return !auth() || /^\/sign-in/.test(location.pathname); }
+  function logout() {
+    try { var c = new BroadcastChannel('partner-auth'); c.postMessage({ type: 'SIGNED_OUT' }); setTimeout(function () { c.close(); }, 500); } catch (e) {}
+    return W(2500).then(function () {
+      if (isOut()) return true;
+      localStorage.removeItem('authorization'); localStorage.removeItem('accessToken'); location.href = '/sign-in'; return true;
+    });
+  }
+
+  /* ---------- 겐더샵 ↔ 셀렉트인 전환: 로그아웃 → 로그인 화면 → 로그인되면 이어서 동기화 ----------
+   * 비밀번호는 읽지도 저장하지도 않음 (로그인은 크롬 자동완성으로 직접) */
+  var cur = '', want = '', queued = '', waitT = null;
+  try { var nx = JSON.parse(LS('opsKrmNext') || 'null'); if (nx && Date.now() - nx.at < 30 * 60 * 1000) want = nx.a; } catch (e) {}
+  function setWant(a) { want = a; LS('opsKrmNext', a ? JSON.stringify({ a: a, at: Date.now() }) : ''); }
+  function setCur(a) { cur = a; swBtn(); }
+  function swBtn() { var b = $('oksw'), to = cur === '겐더샵' ? '셀렉트인' : cur === '셀렉트인' ? '겐더샵' : ''; b.style.display = to && !waitT ? '' : 'none'; b.textContent = to + '으로 전환 (로그아웃 → 로그인)'; b.onclick = function () { ask(to); }; }
+  function ask(to) {
+    if (!cur || to === cur) return;
+    if (!confirm('지금 「' + cur + '」 로그인을 로그아웃하고 「' + to + '」 계정으로 다시 로그인할까요?')) { $('oka').value = cur; return; }
+    if (busy) { $('oka').value = cur; queued = to; msg('지금 동기화가 끝나면 「' + to + '」 전환을 위해 로그아웃할게요'); return; }
+    $('oka').value = to; go(to);
+  }
+  function go(to) {
+    queued = ''; setWant(to); msg('로그아웃하는 중…');
+    logout().then(function (ok) { waitLogin(ok ? '' : '로그아웃 메뉴를 못 찾았어요. 화면에서 직접 로그아웃한 뒤 '); });
+  }
+  function waitLogin(pre) {   // 로그인될 때까지 기다렸다가 자동으로 동기화
+    clearInterval(waitT); var seenOut = isOut(), n = 0;
+    $('oka').value = want || $('oka').value;
+    msg((pre || '') + '「' + $('oka').value + '」 계정으로 로그인해 주세요\n(이메일 칸을 누르면 크롬에 저장된 계정을 고를 수 있어요)\n로그인되면 자동으로 동기화돼요. 이 창이 사라지면 북마크를 한 번 더 눌러 주세요');
+    waitT = setInterval(function () {
+      if (isOut()) { seenOut = true; n = 0; return; }
+      if (!seenOut || ++n < 3) return;
+      clearInterval(waitT); waitT = null; cur = ''; swBtn(); run();
+    }, 1500);
+    swBtn();
+  }
   function run(ev) {
-    if (busy) return; busy = true; $('okgo').disabled = true;
+    if (busy) return;
+    if (isOut()) { if (!waitT) waitLogin(); return; }
+    if (waitT) { if (!ev) return; clearInterval(waitT); waitT = null; }
+    busy = true; $('okgo').disabled = true;
     if (ev && (!hubWin || hubWin.closed)) hubWin = window.open(HUB + '#kream', 'opsHub');   // 버튼 클릭 순간에 열어야 팝업이 안 막혀요
     var t0 = Date.now();
     checkAcct(ev).then(collect).then(function (res) {
       msg('OPS로 보내는 중… 입찰 ' + res.asks.length + ' · 거래 ' + res.sales.length);
       return send(res).then(function (r) {
         if (res.full) LS('opsKrmFull_' + res.account, '1');
-        LS('opsKrmAcct', res.account); LS('opsKrmAt_' + res.account, String(Date.now())); chk();
+        LS('opsKrmAcct', res.account); LS('opsKrmAt_' + res.account, String(Date.now())); chk(); setWant(''); setCur(res.account);
         var tm = new Date().toTimeString().slice(0, 5);
         msg('완료 ' + tm + ' (' + Math.round((Date.now() - t0) / 1000) + '초)\n입찰중 ' + (r.asks || 0) + '건 · 거래 추가 ' + (r.salesAdded || 0) + ' / 갱신 ' + (r.salesUpdated || 0) + ($('okauto').checked ? '\n다음 자동 동기화 10분 뒤' : ''));
       });
     }).catch(function (e) { msg('⚠ ' + (e && e.message || e)); })
-      .then(function () { busy = false; $('okgo').disabled = false; });
+      .then(function () { busy = false; $('okgo').disabled = false; swBtn(); if (queued) go(queued); });
   }
 
   var saved = LS('opsKrmAcct'); if (saved) $('oka').value = saved;
   if (saved && !Object.keys(acctMap()).length) whoAmI().then(function (em) { if (em) { var m = {}; m[em] = saved; LS('opsKrmMap', JSON.stringify(m)); } }).catch(function () {});
+  if (saved && Object.keys(acctMap()).some(function (k) { return acctMap()[k] === saved; })) setCur(saved);
   $('okgo').onclick = run;
   $('okauto').onchange = function () { clearInterval(timer); if (this.checked) timer = setInterval(run, EVERY); };
   timer = setInterval(run, EVERY);
+  $('oka').addEventListener('change', function () { if (cur && this.value !== cur) ask(this.value); });   // 계정을 바꾸면 로그아웃 → 재로그인
   window.addEventListener('message', function (e) {   // 휴대폰 [지금 동기화] 요청 → OPS 창이 전달
     if (e.origin === HUB_ORIGIN && e.data && e.data.type === 'krm_run') { if (!hubWin || hubWin.closed) hubWin = e.source; run(); }
   });
   /* 북마크를 누르면 바로 동기화. 처음 쓰는 PC(계정 연결 전)만 계정 확인 후 버튼을 누름. OPS 창은 누른 순간에 열어야 팝업이 안 막힘 */
   function start() {
-    box.style.display = ''; chk(); if (busy) return;
+    box.style.display = ''; chk(); if (busy || waitT) return;
+    if (isOut()) { waitLogin(); return; }
+    if (want) $('oka').value = want;
     if (!LS('opsKrmAcct')) { msg('처음 한 번만: 지금 로그인한 계정(겐더샵/셀렉트인)을 고르고 [지금 동기화]를 눌러 주세요'); return; }
     if (!hubWin || hubWin.closed) hubWin = window.open(HUB + '#kream', 'opsHub');
     run();

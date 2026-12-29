@@ -30,6 +30,7 @@
     '<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px">계정 <select id="opa" style="flex:1;padding:4px 6px;border:1px solid #ccc;border-radius:6px"><option>겐더샵</option><option>셀렉트인</option></select></label>' +
     '<label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="opauto" checked> 창 켜두면 10분마다 자동</label>' +
     '<div id="opchk" style="border:1px solid #e3c77a;background:#fff9e8;border-radius:8px;padding:8px;margin-bottom:8px;white-space:pre-line"></div>' +
+    '<button id="opsw" style="display:none;margin-bottom:8px;width:100%;padding:7px;border:1px solid #1f7a52;border-radius:8px;background:#fff;color:#1f7a52;font-weight:600;cursor:pointer"></button>' +
     '<div id="opm" style="background:#f4f7f5;border-radius:8px;padding:8px;min-height:36px;white-space:pre-line">준비됐어요</div>' +
     '<button id="opgo" style="margin-top:8px;width:100%;padding:8px;border:0;border-radius:8px;background:#1f7a52;color:#fff;font-weight:600;cursor:pointer">지금 동기화</button>';
   document.body.appendChild(box);
@@ -174,7 +175,9 @@
   function acctMap() { try { return JSON.parse(LS('opsPznMap') || '{}'); } catch (e) { return {}; } }
   function checkAcct(res, ev) {
     var id = res.merchantId; if (!id) return res;
-    var map = acctMap(), sel = $('opa').value;
+    var map = acctMap(), sel = res.account;   // 읽는 도중 선택이 바뀌어도 시작할 때 계정 기준
+    if (want && map[id] && map[id] !== want) { setCur(map[id]); throw new Error('아직 「' + map[id] + '」 로그인이에요. 「' + want + '」 계정으로 로그인해 주세요'); }
+    setCur(map[id] || '');
     if (map[id] && map[id] !== sel) {
       if (ev) throw new Error('이 포이즌 로그인은 「' + map[id] + '」 계정으로 연결돼 있어요. 계정을 바꿔 주세요');
       res.account = map[id]; $('opa').value = map[id];
@@ -213,28 +216,98 @@
       });
     });
   }
+
+  /* 포이즌 로그인 여부 · 로그아웃 (화면의 로그아웃 메뉴를 찾아 누름. 못 찾으면 직접 눌러 달라고 안내) */
+  function vis(e) { return e.getClientRects().length > 0; }
+  function isOut() { return !/^\/main/.test(location.pathname) && [].slice.call(document.querySelectorAll('input[type=password]')).some(vis); }
+  var OUT_RE = /^(로그아웃|로그 아웃|log ?out|sign ?out|退出登录|退出登錄|退出|登出)$/i;
+  function outItem() {
+    var L = [].slice.call(document.querySelectorAll('li,a,button,div,span,p')).filter(function (e) { return !box.contains(e) && OUT_RE.test((e.textContent || '').trim()) && vis(e); });
+    return L[L.length - 1] || null;   // 가장 안쪽 글자
+  }
+  function hover(e) { ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove'].forEach(function (t) { e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); }); }
+  function logout() {
+    var trig = [].slice.call(document.querySelectorAll('.ant-dropdown-trigger,[class*="avatar" i],[class*="user" i],[class*="account" i]')).filter(function (e) { return !box.contains(e) && vis(e) && e.getBoundingClientRect().top < 90; }).slice(0, 12);
+    var i = 0;
+    var find = function () {
+      var it = outItem(); if (it) return Promise.resolve(it);
+      if (i >= trig.length * 2) return Promise.resolve(null);
+      var t = trig[i % trig.length]; if (i++ < trig.length) hover(t); else if (/ant-dropdown-trigger/.test(String(t.className))) click(t); else return find();   // 마우스 올리기 → 안 되면 드롭다운만 클릭
+      return W(500).then(find);
+    };
+    return find().then(function (it) {
+      if (!it) return false;
+      click(it);
+      var n = 0;
+      var wait = function () {
+        return W(500).then(function () {
+          if (isOut()) return true;
+          var m = [].slice.call(document.querySelectorAll('.ant-modal,.ant-popover')).filter(function (e) { return vis(e) && /로그아웃|log ?out|sign ?out|退出|登出/i.test(e.textContent || ''); })[0];
+          var ok = m && m.querySelector('.ant-btn-primary'); if (ok) click(ok);   // 「로그아웃할까요?」 확인창
+          return ++n < 16 ? wait() : false;
+        });
+      };
+      return wait();
+    });
+  }
+
+  /* ---------- 겐더샵 ↔ 셀렉트인 전환: 로그아웃 → 로그인 화면 → 로그인되면 이어서 동기화 ----------
+   * 비밀번호는 읽지도 저장하지도 않음 (로그인은 크롬 자동완성으로 직접) */
+  var cur = '', want = '', queued = '', waitT = null;
+  try { var nx = JSON.parse(LS('opsPznNext') || 'null'); if (nx && Date.now() - nx.at < 30 * 60 * 1000) want = nx.a; } catch (e) {}
+  function setWant(a) { want = a; LS('opsPznNext', a ? JSON.stringify({ a: a, at: Date.now() }) : ''); }
+  function setCur(a) { cur = a; swBtn(); }
+  function swBtn() { var b = $('opsw'), to = cur === '겐더샵' ? '셀렉트인' : cur === '셀렉트인' ? '겐더샵' : ''; b.style.display = to && !waitT ? '' : 'none'; b.textContent = to + '으로 전환 (로그아웃 → 로그인)'; b.onclick = function () { ask(to); }; }
+  function ask(to) {
+    if (!cur || to === cur) return;
+    if (!confirm('지금 「' + cur + '」 로그인을 로그아웃하고 「' + to + '」 계정으로 다시 로그인할까요?')) { $('opa').value = cur; return; }
+    if (busy) { $('opa').value = cur; queued = to; msg('지금 동기화가 끝나면 「' + to + '」 전환을 위해 로그아웃할게요'); return; }
+    $('opa').value = to; go(to);
+  }
+  function go(to) {
+    queued = ''; setWant(to); msg('로그아웃하는 중…');
+    logout().then(function (ok) { waitLogin(ok ? '' : '로그아웃 메뉴를 못 찾았어요. 화면에서 직접 로그아웃한 뒤 '); });
+  }
+  function waitLogin(pre) {   // 로그인될 때까지 기다렸다가 자동으로 동기화
+    clearInterval(waitT); var seenOut = isOut(), n = 0;
+    $('opa').value = want || $('opa').value;
+    msg((pre || '') + '「' + $('opa').value + '」 계정으로 로그인해 주세요\n(이메일 칸을 누르면 크롬에 저장된 계정을 고를 수 있어요)\n로그인되면 자동으로 동기화돼요. 이 창이 사라지면 북마크를 한 번 더 눌러 주세요');
+    waitT = setInterval(function () {
+      if (isOut()) { seenOut = true; n = 0; return; }
+      if (!seenOut || ++n < 3) return;
+      clearInterval(waitT); waitT = null; cur = ''; swBtn(); run();
+    }, 1500);
+    swBtn();
+  }
   function run(ev) {
-    if (busy) return; busy = true; $('opgo').disabled = true;
+    if (busy) return;
+    if (isOut()) { if (!waitT) waitLogin(); return; }
+    if (waitT) { if (!ev) return; clearInterval(waitT); waitT = null; }
+    busy = true; $('opgo').disabled = true;
     if (ev && (!hubWin || hubWin.closed)) hubWin = window.open(HUB + '#channel', 'opsHub');
     var t0 = Date.now();
     collect().then(function (res) { return checkAcct(res, ev); }).then(function (res) {
       msg('OPS로 보내는 중… 주문 ' + res.rows.length + '건 (발송 대기 ' + res.waitNos.length + ')');
       return send(res).then(function (r) {
         if (res.full) LS('opsPznFull2_' + res.account, '1');
-        LS('opsPznAcct', res.account); LS('opsPznAt_' + res.account, String(Date.now())); chk();
+        LS('opsPznAcct', res.account); LS('opsPznAt_' + res.account, String(Date.now())); chk(); setWant(''); setCur(res.account);
         msg('완료 ' + new Date().toTimeString().slice(0, 5) + ' (' + Math.round((Date.now() - t0) / 1000) + '초)\n발송 대기 ' + res.waitNos.length + '건 · 추가 ' + (r.added || 0) + ' / 갱신 ' + (r.updated || 0) + (res.bids ? '\n입찰 중 ' + res.bids.length + '개 사이즈' : '\n입찰 목록은 이번엔 못 읽음') + ($('opauto').checked ? '\n다음 자동 동기화 10분 뒤' : ''));
       });
     }).catch(function (e) { msg('⚠ ' + (e && e.message || e)); })
-      .then(function () { busy = false; $('opgo').disabled = false; });
+      .then(function () { busy = false; $('opgo').disabled = false; swBtn(); if (queued) go(queued); });
   }
   var saved = LS('opsPznAcct'); if (saved) $('opa').value = saved;
+  if (saved && Object.keys(acctMap()).some(function (k) { return acctMap()[k] === saved; })) setCur(saved);
   $('opgo').onclick = run;
   $('opauto').onchange = function () { clearInterval(timer); if (this.checked) timer = setInterval(run, EVERY); };
   timer = setInterval(run, EVERY);
+  $('opa').addEventListener('change', function () { if (cur && this.value !== cur) ask(this.value); });   // 계정을 바꾸면 로그아웃 → 재로그인
   window.addEventListener('message', function (e) { if (e.origin === HUB_ORIGIN && e.data && e.data.type === 'pzn_run') { if (!hubWin || hubWin.closed) hubWin = e.source; run(); } });
   /* 북마크를 누르면 바로 동기화. 처음 쓰는 PC(계정 연결 전)만 계정 확인 후 버튼을 누름. OPS 창은 누른 순간에 열어야 팝업이 안 막힘 */
   function start() {
-    box.style.display = ''; chk(); if (busy) return;
+    box.style.display = ''; chk(); if (busy || waitT) return;
+    if (isOut()) { waitLogin(); return; }
+    if (want) $('opa').value = want;
     if (!LS('opsPznAcct')) { msg('처음 한 번만: 지금 로그인한 계정(겐더샵/셀렉트인)을 고르고 [지금 동기화]를 눌러 주세요'); return; }
     if (!hubWin || hubWin.closed) hubWin = window.open(HUB + '#channel', 'opsHub');
     run();
