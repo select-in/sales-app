@@ -5,8 +5,8 @@
  * - 창을 켜두면 5분마다 재고·주문수집 상태, 1시간마다 등록 현황을 다시 가져옴
  * - 빠르게: 단품 페이지·주문수집 상태를 한꺼번에 읽고, 저장도 동시에 보냄 */
 (function () {
-  if (!/sbadmin\d*\.sabangnet\.co\.kr$/.test(location.hostname)) { var adm = 'https://sbadmin11.sabangnet.co.kr/#/order/order-confirm'; if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 사방넷 관리자를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
-  if (window.__opsSbn) { window.__opsSbn.show(); return; }
+  if (!/sbadmin\d*\.sabangnet\.co\.kr$/.test(location.hostname)) { var adm = 'https://sbadmin11.sabangnet.co.kr/#/order/order-confirm'; alert('사방넷 관리자 화면을 열게요.\n\n열린 화면에서 이 북마크를 한 번 더 누르면 동기화가 시작돼요.\n사방넷은 한 번에 겐더샵·셀렉트인 둘 다 맞춰져요.'); if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 사방넷 관리자를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
+  if (window.__opsSbn) { window.__opsSbn.start(); return; }
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
   var EVERY = 5 * 60 * 1000, REG_EVERY = 60 * 60 * 1000, hubWin = null, timer = null, busy = false;
   var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
@@ -157,6 +157,7 @@
   function plan() { clearTimeout(timer); if ($('osauto').checked) timer = setTimeout(function () { run(null); }, EVERY); }
   $('osgo').onclick = run;
   $('osauto').onchange = plan;
-  window.__opsSbn = { show: function () { box.style.display = ''; } };
-  msg('[지금 동기화]를 누르면 OPS 창이 열리고\n사방넷 현재고를 앱에 맞춰요');
+  function start() { box.style.display = ''; if (!busy) run(true); }   // 북마크를 누르면 바로 동기화 (겐더샵·셀렉트인 재고를 한 번에 읽음)
+  window.__opsSbn = { show: function () { box.style.display = ''; }, start: start };
+  start();
 })();

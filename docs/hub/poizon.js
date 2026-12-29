@@ -4,8 +4,8 @@
  * - 로그인 정보·서명 값은 건드리지 않음. 포이즌 화면이 스스로 불러온 데이터만 읽음 (조회 전용)
  * - 창을 켜두면 10분마다 자동으로 다시 가져옴 */
 (function () {
-  if (!/(^|\.)seller\.poizon\.com$/.test(location.hostname)) { var adm = 'https://seller.poizon.com/main/bid/freely'; if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 포이즌 판매자센터를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
-  if (window.__opsPzn) { window.__opsPzn.show(); return; }
+  if (!/(^|\.)seller\.poizon\.com$/.test(location.hostname)) { var adm = 'https://seller.poizon.com/main/bid/freely'; alert('포이즌 판매자센터 화면을 열게요.\n\n열린 화면에서 이 북마크를 한 번 더 누르면 동기화가 시작돼요.\n□ 겐더샵 로그인 → 동기화\n□ 셀렉트인 로그인 → 동기화\n두 계정 다 했는지 확인해 주세요.'); if (!window.open(adm, '_blank')) location.href = adm; return; }   // 다른 화면에서 누르면 포이즌 판매자센터를 새 탭으로 열어줌 (열린 뒤 한 번 더 누르면 동기화)
+  if (window.__opsPzn) { window.__opsPzn.start(); return; }
   var HUB = 'https://select-in.github.io/sales-app/ops_work/', HUB_ORIGIN = 'https://select-in.github.io';
   var EVERY = 10 * 60 * 1000, hubWin = null, timer = null, busy = false;
   var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
@@ -29,12 +29,25 @@
   box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b style="font-size:14px">OPS 포이즌 동기화</b><span id="opx" style="cursor:pointer;color:#888;font-size:16px">×</span></div>' +
     '<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px">계정 <select id="opa" style="flex:1;padding:4px 6px;border:1px solid #ccc;border-radius:6px"><option>겐더샵</option><option>셀렉트인</option></select></label>' +
     '<label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="opauto" checked> 창 켜두면 10분마다 자동</label>' +
+    '<div id="opchk" style="border:1px solid #e3c77a;background:#fff9e8;border-radius:8px;padding:8px;margin-bottom:8px;white-space:pre-line"></div>' +
     '<div id="opm" style="background:#f4f7f5;border-radius:8px;padding:8px;min-height:36px;white-space:pre-line">준비됐어요</div>' +
     '<button id="opgo" style="margin-top:8px;width:100%;padding:8px;border:0;border-radius:8px;background:#1f7a52;color:#fff;font-weight:600;cursor:pointer">지금 동기화</button>';
   document.body.appendChild(box);
   var $ = function (id) { return box.querySelector('#' + id); };
   var msg = function (t) { $('opm').textContent = t; };
   $('opx').onclick = function () { box.style.display = 'none'; };
+
+  /* 겐더샵·셀렉트인 동기화 체크 — 이 PC에서 마지막으로 끝난 시각 (오늘 했으면 ✅) */
+  function chk() {
+    var td = new Date().toDateString(), left = [];
+    var t = ['겐더샵', '셀렉트인'].map(function (a) {
+      var v = Number(LS('opsPznAt_' + a) || 0), d = new Date(v), ok = v && d.toDateString() === td;
+      if (!ok) left.push(a);
+      return (ok ? '✅ ' : '⬜ ') + a + ' ' + (v ? (ok ? '오늘 ' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + d.toTimeString().slice(0, 5) : '기록 없음');
+    }).join('\n');
+    $('opchk').textContent = '오늘 동기화 체크 (이 PC 기준)\n' + t + (left.length ? '\n→ ' + left.join('·') + ' 로그인으로 동기화해 주세요' : '\n겐/셀 모두 완료');
+  }
+  chk();
 
   /* ---------- 주문 관리 화면 자동 넘기기 ---------- */
   function goOrders() {
@@ -208,7 +221,7 @@
       msg('OPS로 보내는 중… 주문 ' + res.rows.length + '건 (발송 대기 ' + res.waitNos.length + ')');
       return send(res).then(function (r) {
         if (res.full) LS('opsPznFull2_' + res.account, '1');
-        LS('opsPznAcct', res.account);
+        LS('opsPznAcct', res.account); LS('opsPznAt_' + res.account, String(Date.now())); chk();
         msg('완료 ' + new Date().toTimeString().slice(0, 5) + ' (' + Math.round((Date.now() - t0) / 1000) + '초)\n발송 대기 ' + res.waitNos.length + '건 · 추가 ' + (r.added || 0) + ' / 갱신 ' + (r.updated || 0) + (res.bids ? '\n입찰 중 ' + res.bids.length + '개 사이즈' : '\n입찰 목록은 이번엔 못 읽음') + ($('opauto').checked ? '\n다음 자동 동기화 10분 뒤' : ''));
       });
     }).catch(function (e) { msg('⚠ ' + (e && e.message || e)); })
@@ -219,6 +232,13 @@
   $('opauto').onchange = function () { clearInterval(timer); if (this.checked) timer = setInterval(run, EVERY); };
   timer = setInterval(run, EVERY);
   window.addEventListener('message', function (e) { if (e.origin === HUB_ORIGIN && e.data && e.data.type === 'pzn_run') { if (!hubWin || hubWin.closed) hubWin = e.source; run(); } });
-  window.__opsPzn = { show: function () { box.style.display = ''; }, run: run };
-  msg(saved ? '계정 ' + saved + ' · [지금 동기화]를 누르면 주문 관리 화면을 넘겨 가며 읽어요' : '계정을 확인하고 [지금 동기화]를 눌러 주세요');
+  /* 북마크를 누르면 바로 동기화. 처음 쓰는 PC(계정 연결 전)만 계정 확인 후 버튼을 누름. OPS 창은 누른 순간에 열어야 팝업이 안 막힘 */
+  function start() {
+    box.style.display = ''; chk(); if (busy) return;
+    if (!LS('opsPznAcct')) { msg('처음 한 번만: 지금 로그인한 계정(겐더샵/셀렉트인)을 고르고 [지금 동기화]를 눌러 주세요'); return; }
+    if (!hubWin || hubWin.closed) hubWin = window.open(HUB + '#channel', 'opsHub');
+    run();
+  }
+  window.__opsPzn = { show: function () { box.style.display = ''; }, run: run, start: start };
+  start();
 })();
