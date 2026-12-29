@@ -1,6 +1,6 @@
 // 화면에 필요한 생성 파일을 만든다: web/contract.js, web/gate.js, server/Contract.gs — 원본은 contract.json · server/Gate.gs 하나씩만 고친다.
 // node ops2/tools/build.mjs [미리보기폴더] [tables.json] [books.json]  → 폴더를 주면 비공개 검증판용 묶음을 만든다(실데이터라 저장소 밖에 둘 것)
-import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { execFileSync } from 'node:child_process';
 const d = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), r = f => fs.readFileSync(path.join(d, f), 'utf8'), w = (f, s) => fs.writeFileSync(path.join(d, f), s);
 const c = JSON.stringify(JSON.parse(r('contract.json')), null, 1), H = '// 자동 생성 — contract.json / server/Gate.gs 를 고친 뒤 node ops2/tools/build.mjs\n';
 w('web/contract.js', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('server/Contract.gs', H + 'var OPS2_CONTRACT = ' + c + ';\n'); w('web/gate.js', H + r('server/Gate.gs'));
@@ -15,6 +15,20 @@ export function checkPublic(dir) {
 }
 if (process.argv[2] === '--dist') {
   const o = path.join(d, 'dist'); checkPublic(path.join(d, 'web')); fs.rmSync(o, { recursive: true, force: true }); fs.mkdirSync(o); for (const f of PUBLIC) fs.copyFileSync(path.join(d, 'web', f), path.join(o, f)); checkPublic(o); console.log('배포 묶음 확인: ' + PUBLIC.length + '개 파일'); process.exit(0);
+}
+// 구글 로그인 웹앱 설치본: 붙여넣을 파일 3개(Code.gs, index.html, appsscript.json). node build.mjs --gas <저장소 밖 폴더> [비공개설정.json]
+// 비공개 설정 = { OWNER, BOOK_SALES …, SKIP_SHOP_IDS }. 시트 ID와 이메일이 들어가므로 저장소 안에는 만들지 않는다
+export function gasBundle(priv, commit) {
+  const css = r('web/index.html'), js = PUBLIC.filter(f => /\.js$/.test(f)), page = css.replace(/<script src="([^"]+)"><\/script>/g, (m, f) => { if (!js.includes(f)) throw new Error('모르는 스크립트: ' + f); const t = r('web/' + f); if (/<\/script|<!--/i.test(t)) throw new Error('화면에 넣을 수 없는 문자열: ' + f); return '<script>\n' + t + '\n</script>'; });
+  if (/<script src=/.test(page)) throw new Error('합쳐지지 않은 스크립트가 있음');
+  if (priv) { const need = ['OWNER', 'SKIP_SHOP_IDS', ...Object.keys(JSON.parse(r('contract.json')).books).map(k => 'BOOK_' + k)], k = Object.keys(priv), miss = need.filter(x => !priv[x]), odd = k.filter(x => !need.includes(x)); if (miss.length || odd.length) throw new Error('비공개 설정 확인: 없음 ' + miss.join(', ') + ' / 모름 ' + odd.join(', ')); if (!/^[^@\s,]+@[^@\s,]+$/.test(priv.OWNER)) throw new Error('대표 계정은 이메일 하나여야 함'); }
+  const head = '// SELECT-IN OPS 2.0 설치본 · 커밋 ' + commit + '\nvar OPS2_BUILD = ' + JSON.stringify(commit) + ';\n' + (priv ? 'var OPS2_PRIVATE = ' + JSON.stringify(priv, null, 1) + ';\n' : '');
+  return { 'Code.gs': head + ['server/Contract.gs', 'server/Gate.gs', 'server/Read.gs', 'gas/App.gs'].map(r).join('\n'), 'index.html': page, 'appsscript.json': r('gas/appsscript.json') };
+}
+if (process.argv[2] === '--gas') {
+  const o = path.resolve(process.argv[3] || ''), g = a => execFileSync('git', a, { cwd: d, encoding: 'utf8' }).trim(); if (!process.argv[3] || (o + path.sep).startsWith(path.resolve(d, '..') + path.sep)) throw new Error('설치본은 저장소 밖에 만드세요');
+  if (process.argv[4] && g(['status', '--porcelain', '--', '.'])) throw new Error('커밋하지 않은 변경이 있어 실제 설치본을 만들지 않음');
+  checkPublic(path.join(d, 'web')); const B = gasBundle(process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : null, g(['rev-parse', 'HEAD'])); fs.mkdirSync(o, { recursive: true }); for (const f in B) fs.writeFileSync(path.join(o, f), B[f]); console.log('설치본 ' + Object.keys(B).length + '개 파일'); process.exit(0);
 }
 if (process.argv[2] === '--check') { checkPublic(process.argv[3]); process.exit(0); }
 const [, , out, tables, books] = process.argv;

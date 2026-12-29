@@ -115,11 +115,23 @@
    *  ① 지급내역 대조: 플랫폼이 알려준 지급 건별 금액(정산일정)과 원본 주문의 정산액 합계가 원 단위로 같은 구간이 끊기지 않고 이어짐
    *  ② 수집 범위 기록: 설정의 「krm_range_법인 / pzn_range_법인」 = 2026-11-01~2026-11-30
    *  돌려주는 값: { to: 확인된 마지막 날, by: 근거 } 또는 { why } */
+  /* 수집 범위 기록 읽기. 법인·플랫폼마다 따로 있고 서로 빌리지 않는다. 없는 날짜·거꾸로 된 범위는 버리고, 끝은 그 법인의 마지막 동기화 전날을 넘지 못한다(예정 범위를 모은 것으로 보지 않는다).
+   *  by: 어느 날짜로 모은 범위인지. 적혀 있지 않으면 크림 = 정산일, 포이즌 = 거래성공일. 「주문일」이라고 적힌 범위는 장부 대사·정산 대조에 쓰지 않는다 */
+  function rangeOf(T, corp, ch) {
+    var c = syncAt(T), k = ch === '크림' ? 'krm_' : 'pzn_', v = String(c[k + 'range_' + corp] || ''), m = v.match(/(\d{4}-\d\d-\d\d)\s*~\s*(\d{4}-\d\d-\d\d)/), sync = ymd(c[k + 'synced_' + corp]);
+    if (!m || !sync || ymd(m[1]) !== m[1] || ymd(m[2]) !== m[2] || m[1] > m[2]) return null;
+    var to = m[2] < add(sync, -1) ? m[2] : add(sync, -1); return to < m[1] ? null : { from: m[1], to: to, last: add(sync, -1), by: /주문일/.test(v) ? '주문일' : ch === '크림' ? '정산일' : '거래성공일' };
+  }
+  /* 장부의 포이즌이 어느 날짜로 적혔는지: 그 달 행, 없으면 그 법인의 다른 달 행으로 본다. 「거래성공」은 상태 이름이라 날짜 근거가 아니다 */
+  function poizonBook(L, corp, ym) {
+    var A = L.filter(function (r) { return r.corp === corp && r.grp === '리셀' && r.pf.indexOf('포이즌') >= 0; }), B = A.filter(function (r) { return r.d.slice(0, 7) === ym; }); if (!B.length) B = A; if (!B.length) return '없음';
+    var k = Object.keys(group(B, function (r) { return /주문일/.test(r.note) ? '주문일' : /거래\s*성공일/.test(r.note) ? '거래성공일' : '기준 미기재'; })); return k.length > 1 ? '여러 기준 섞임' : k[0];
+  }
   var CHAIN = 10;                                        // 지급 구간 사이가 이보다 벌어지면 이어진 것으로 보지 않는다
   function proven(T, corp, ch, sale, a, end) {
-    var m = String(syncAt(T)[(ch === '크림' ? 'krm_range_' : 'pzn_range_') + corp] || '').match(/(\d{4}-\d\d-\d\d)\s*~\s*(\d{4}-\d\d-\d\d)/);
-    if (m && m[1] <= a && m[2] >= a) return { to: m[2] < end ? m[2] : end, by: '수집 범위 기록 ' + m[1] + '~' + m[2] };
-    if (ch !== '크림') return { why: '수집 범위 기록이 없어 빠진 거래가 있는지 알 수 없음' };
+    var m = rangeOf(T, corp, ch);
+    if (m && m.by !== '주문일' && m.from <= a && m.to >= a) return { to: m.to < end ? m.to : end, by: '수집 범위 기록 ' + m.from + '~' + m.to };
+    if (ch !== '크림') return { why: m && m.by === '주문일' ? '수집 범위가 주문일로 적혀 있어 거래성공일 기준으로 다 모였는지 알 수 없음' : m ? '이 달은 ' + corp + '의 수집 범위(' + m.from + '~' + m.to + ')에 없음' : '수집 범위 기록이 없어 빠진 거래가 있는지 알 수 없음' };
     if (bad(T, 'settle')) return { why: '정산일정을 읽지 못해 원본이 다 모였는지 확인 못 함' };
     var paid = {}, twice = {}; objs(T, 'settle').forEach(function (r) { var d = ymd(r['지급일']); if (r['법인'] !== corp || r['채널'] !== ch || !d) return; if (paid[d] !== undefined) twice[d] = 1; paid[d] = nul(r['정산금액']); });
     sale = sale.filter(function (x) { return x.sd || x.pd; });
@@ -141,13 +153,21 @@
    *  basis: 비교에 쓴 근거, why: 비교하지 못한 이유, ops: 포이즌 주문일 기준 금액(운영 지표, 장부 대사에는 쓰지 않음)
    *  크림은 정산일, 포이즌은 거래성공일이 장부 대사 기준이다. 회계상 매출 인식 시점은 별도 확인 대상 */
   function resellGap(T, L, yms) {
-    var R = resell(T), cfg = syncAt(T), out = [], raw = bad(T, 'ledger') ? [] : objs(T, 'ledger').filter(function (r) { return r['채널그룹'] === '리셀'; }), lastBook = L.map(function (r) { return r.d; }).sort().pop() || '';
+    var R = resell(T), cfg = syncAt(T), out = [], raw = bad(T, 'ledger') ? [] : objs(T, 'ledger').filter(function (r) { return r['채널그룹'] === '리셀'; }), ends = {};
+    [GEN, SEL].forEach(function (c) { ends[c] = L.filter(function (r) { return r.corp === c; }).map(function (r) { return r.d; }).sort().pop() || ''; });      // 장부 마지막 날도 법인마다. 다른 법인이 더 늦게까지 적혔다고 빌리지 않는다
     yms.forEach(function (ym) { [GEN, SEL].forEach(function (corp) { [['크림', 'kream', 'krm_synced_'], ['포이즌', 'poizon', 'pzn_synced_']].forEach(function (z) {
       var pf = z[0], id = z[1], day = pf === '크림' ? resellDay : function (x) { return x.ok; }, g = { ym: ym, corp: corp, pf: pf, src: null, book: null, gap: null, ops: null, n: 0, asOf: '', st: '확인 불가', why: '', basis: [] }, a = ym + '-01', end = monthEnd(ym);
-      var mine = R[id].filter(function (x) { return x.corp === corp; }), every = mine.filter(isSale), sale = pf === '크림' ? mine.filter(resellSale) : every, sync = ymd(cfg[z[2] + corp]), isPf = function (r) { return String(r['플랫폼(자동)'] || r['쇼핑몰'] || r['채널'] || '').indexOf(pf) >= 0; };
+      var mine = R[id].filter(function (x) { return x.corp === corp; }), every = mine.filter(isSale), sale = pf === '크림' ? mine.filter(resellSale) : every, sync = ymd(cfg[z[2] + corp]), lastBook = ends[corp], isPf = function (r) { return String(r['플랫폼(자동)'] || r['쇼핑몰'] || r['채널'] || '').indexOf(pf) >= 0; };
       var B = L.filter(function (r) { return r.grp === '리셀' && r.corp === corp && r.pf.indexOf(pf) >= 0 && r.d.slice(0, 7) === ym; }), S = function (X) { return sum(X, function (x) { return x.amt; }); };
       g.has = mine.length > 0 || bad(T, id) || bad(T, 'ledger'); out.push(g);
-      if (pf === '포이즌' && !bad(T, id)) { var O = every.filter(function (x) { return x.od.slice(0, 7) === ym; }); g.ops = O.some(function (x) { return x.amt == null; }) || every.some(function (x) { return !x.od; }) ? null : S(O); }
+      /* 포이즌 주문일 금액(운영 지표): 이 달에 주문된 거래가 다 모였다고 말할 수 있을 때만 확정값(ops). 아니면 읽은 것만(opsKnown)과 이유(opsWhy).
+       * 거래성공일로 모은 범위는 이 달 1일부터 마지막 동기화 전날까지 이어져야 한다(이달 주문이 다음 달에 성공할 수 있음) */
+      if (pf === '포이즌' && !bad(T, id)) {
+        var O = every.filter(function (x) { return x.od.slice(0, 7) === ym; }), rg = rangeOf(T, corp, pf), lose = R[id].filter(function (x) { var ok = x.corp === GEN || x.corp === SEL; return isSale(x) && ((ok && x.corp === corp && !x.od) || (!ok && (!x.od || x.od.slice(0, 7) === ym))); }).length;
+        g.opsKnown = O.length ? S(O) : null; g.opsN = O.length; g.opsTo = rg ? (rg.last < end ? rg.last : end) : '';
+        g.opsWhy = !sync ? '동기화 기록이 없음' : add(sync, -1) < a ? '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')' : O.some(function (x) { return x.amt == null; }) ? '판매가가 빈 주문이 있음' : lose ? '주문일이나 법인이 없는 판매 ' + lose + '건이 있음' : !rg ? '수집 범위 기록이 없음 (마지막 동기화 ' + sync + ')' : rg.from > a || rg.to < (rg.by === '주문일' ? g.opsTo : rg.last) ? '수집 범위(' + rg.from + '~' + rg.to + ')가 이 달 주문을 다 덮지 않음' : '';
+        g.ops = g.opsWhy ? null : S(O); g.bookBy = poizonBook(L, corp, ym);
+      }
       /* 기준 날짜가 없거나 법인을 모르는 판매 행: 이 달에 들어올 수 있으면 이 달은 확정하지 않는다.
        * 정산일은 주문일보다 빠를 수 없고 지급예정일보다 늦을 수 없으므로, 그 사이에 이 달이 걸치면 영향을 받는다. 둘 다 없으면 모든 달 */
       var lostS = R[id].filter(function (x) { var ok = x.corp === GEN || x.corp === SEL; if (!isSale(x) || (ok && x.corp !== corp)) return false; if (!day(x)) return (!x.od || x.od <= end) && (!x.pd || x.pd >= a); return !ok && day(x) >= a && day(x) <= end; }), ods = lostS.map(function (x) { return x.od || day(x) || ''; }).sort();
@@ -159,7 +179,8 @@
       if (blank || lostRow) { g.why = blank ? '장부에 매출액이 빈 ' + pf + ' 행이 ' + blank + '개 있음' : '날짜나 법인을 알 수 없는 ' + pf + ' 장부 행이 ' + lostRow + '개 있음'; if (sale.length && pf === '크림') g.src = null; return; }
       // 판매 원본 쪽 근거
       if (bad(T, id)) { g.why = '판매 원본을 읽지 못함'; return; }
-      if (pf === '포이즌' && !(sale.length && sale.every(function (x) { return x.ok; }) && !lostS.length)) { g.st = '비교 보류'; g.why = '장부 대사 기준인 거래성공일을 아직 모으지 않음' + (B.some(function (r) { return /주문일/.test(r.note); }) ? ' (지금 장부의 포이즌은 주문일로 적혀 있음)' : ''); return; }
+      if (pf === '포이즌' && g.bookBy !== '거래성공일' && g.bookBy !== '없음') { g.st = '비교 보류'; g.why = '장부의 포이즌은 ' + (g.bookBy === '주문일' ? '주문일로 적혀 있어' : g.bookBy === '기준 미기재' ? '어느 날짜 기준인지 적혀 있지 않아' : '날짜 기준이 섞여 있어') + ' 거래성공일 기준 원본과 비교할 수 없음'; return; }
+      if (pf === '포이즌' && !(sale.length && sale.every(function (x) { return x.ok; }) && !lostS.length)) { g.st = '비교 보류'; g.why = '장부 대사 기준인 거래성공일을 아직 모으지 않음'; return; }
       if (!sync) { g.why = '동기화 기록이 없음'; return; }
       if (add(sync, -1) < a) { g.why = '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')'; return; }
       if (lastBook < a) { g.why = '장부가 이 달까지 적히지 않음'; return; }
@@ -177,7 +198,7 @@
       }
       g.gap = g.src - g.book; g.st = Math.abs(g.gap) < 1 ? '일치' : g.gap > 0 ? '장부 누락' : '장부 초과'; g.why = g.full ? '' : md(to) + '까지만 비교';
     }); }); });
-    return out.filter(function (g) { return g.src || g.book || g.ops || g.has; });
+    return out.filter(function (g) { return g.src || g.book || g.ops || g.opsKnown || g.has; });
   }
   /* 확정해서 말할 수 있는 차이와 그 마지막 날. 달 전체를 비교했으면 gap, 날짜 없는 판매가 끼었으면 그 앞까지만(sure) */
   function sureGap(g) { return g.gap != null ? { gap: g.gap, to: g.asOf } : g.sure ? { gap: g.sure.gap, to: g.sure.to } : null; }
@@ -191,8 +212,8 @@
   /* ---------- 연간 매출 ----------
    * 합계는 매출판 「일별입력」(원장) 한 곳에서만 만든다. 월마감이력·크림판매·포이즌판매·보관 탭은 대조용이라 절대 더하지 않는다.
    * 원장에 적힌 마지막 날 뒤는 0원이 아니라 「수집 전」, 그 앞인데 행이 없으면 「기록 없음」 */
-  var BASIS = ['주문·결제일', '세금계산서 작성일', '정산일(구매확정)', '신고 월합계', '기준 미기재'];
-  function basisOf(r) { return /월합계/.test(r.note) ? BASIS[3] : /도소매|공동구매/.test(r.grp) ? BASIS[1] : /사방넷|스마트스토어/.test(r.grp) ? BASIS[0] : r.pf.indexOf('크림') >= 0 ? BASIS[2] : /주문일/.test(r.note) ? BASIS[0] : BASIS[4]; }
+  var BASIS = ['주문·결제일', '세금계산서 작성일', '정산일(구매확정)', '신고 월합계', '기준 미기재', '거래성공일'];
+  function basisOf(r) { return /월합계/.test(r.note) ? BASIS[3] : /도소매|공동구매/.test(r.grp) ? BASIS[1] : /사방넷|스마트스토어/.test(r.grp) ? BASIS[0] : r.pf.indexOf('크림') >= 0 ? BASIS[2] : /주문일/.test(r.note) ? BASIS[0] : /거래\s*성공일/.test(r.note) ? BASIS[5] : BASIS[4]; }
   function mallKey(r) { return /도소매|공동구매|스마트스토어/.test(r.grp) ? r.grp : r.pf; }
   function sdate(v) { var t = String(v == null ? '' : v).replace(/,/g, '').trim(); return ymd(t) || (/^[45]\d{4}(\.\d+)?$/.test(t) ? add('1899-12-30', Math.floor(+t)) : ''); }      // 서식이 풀린 날짜(46023)도 읽는다
   function invoice(note) { var m = String(note || '').match(/(\d{8})-\d{2}(\d{2})(\d{2})(\d{2})-(\d+)/); return m ? { no: m[0], at: '20' + m[2] + '-' + m[3] + '-' + m[4] } : null; }
@@ -402,13 +423,13 @@
     var R = resell(T); [GEN, SEL].filter(function (c) { return inCorp({ corp: c }, corp); }).forEach(function (c) {
       var mine = function (ch) { return S.rows.filter(function (s) { return channel(s.ch, 1) === ch && (s.corp === c || (s.corp !== GEN && s.corp !== SEL)); }); }, item = function (x, d, pay) { return { corp: c, pf: x.pf, d: d, amt: x.amt, settle: x.pay, pay: pay, no: x.no }; }, pz = mine('포이즌'), kr = mine('크림');
       // 포이즌: 정산은 거래성공일 기준이다. 거래성공일과 수집 기간 기록이 둘 다 있을 때만 「정산에 들었다/안 들었다」를 말한다. 주문일로 짐작하지 않는다
-      var rg = String(syncAt(T)['pzn_range_' + c] || '').match(/(\d{4}-\d\d-\d\d)\s*~\s*(\d{4}-\d\d-\d\d)/), last = pz.filter(function (s) { return !why(s); }).map(function (s) { return s.to; }).sort().pop() || '';
+      var rg = rangeOf(T, c, '포이즌'), last = pz.filter(function (s) { return !why(s); }).map(function (s) { return s.to; }).sort().pop() || '';
       R.poizon.filter(function (x) { return x.corp === c && isSale(x); }).forEach(function (x) {
         var it = item(x, x.ok || x.od, ''), H = x.ok ? pz.filter(function (s) { return s.from && s.to && x.ok >= s.from && x.ok <= s.to; }) : [], w = H.map(why).filter(Boolean)[0];
         if (!x.ok && x.od && x.od < add(today, -45)) out.old.push(it);
         else if (!x.ok) out.check.push(Object.assign(it, { why: !x.od ? '포이즌 거래성공일·주문일이 모두 없음' : x.od > last ? '포이즌 거래성공일이 없음(주문은 마지막 정산 기간 뒤)' : '포이즌 거래성공일이 없어 이미 받은 정산에 들었는지 모름' }));
-        else if (!rg || x.ok < rg[1] || x.ok > rg[2]) out.check.push(Object.assign(it, { why: '포이즌 수집 기간 기록이 없어 정산과 맞춰볼 수 없음' }));
-        else if (w) out.check.push(Object.assign(it, { why: w })); else if (x.pay == null) out.hole.push(it); else out[H.length ? 'covered' : 'rows'].push(it);
+        else if (!rg || rg.by === '주문일' || x.ok < rg.from || x.ok > rg.to) out.check.push(Object.assign(it, { why: !rg ? '포이즌 수집 기간 기록이 없어 정산과 맞춰볼 수 없음' : '포이즌 수집 기간 밖이라 정산과 맞춰볼 수 없음' }));
+        else if (w) out.check.push(Object.assign(it, { why: w })); else if (!H.length && last && x.ok <= last) out.check.push(Object.assign(it, { why: '뒤 기간 정산은 있는데 이 거래성공일의 정산이 없음' })); else if (x.pay == null) out.hole.push(it); else out[H.length ? 'covered' : 'rows'].push(it);
       });
       // 크림: 지급예정일이 같은 정산 줄과 맞춘다
       R.kream.filter(function (x) { return x.corp === c && x.st === '정산 대기'; }).forEach(function (x) {
@@ -645,5 +666,5 @@
     return out;
   }
 
-  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, resellDay: resellDay, yearly: yearly, sureGap: sureGap, kreamBasis: kreamBasis, lostRows: lostRows, sdate: sdate, invoice: invoice, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, channel: channel, link: link, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
+  return { SEL: SEL, GEN: GEN, JIN: JIN, KIM: KIM, num: num, nul: nul, canProfit: canProfit, ymd: ymd, add: add, diff: diff, md: md, biz: biz, monthEnd: monthEnd, prevYm: prevYm, won: won, man: man, sum: sum, group: group, objs: objs, bad: bad, ledger: ledger, pnl: pnl, pick: pick, live: live, feeds: feeds, holes: holes, accounts: accounts, unit: unit, resell: resell, resellGap: resellGap, resellSale: resellSale, rangeOf: rangeOf, resellDay: resellDay, yearly: yearly, sureGap: sureGap, kreamBasis: kreamBasis, lostRows: lostRows, sdate: sdate, invoice: invoice, syncAt: syncAt, settlements: settlements, receivables: receivables, estFuture: estFuture, channel: channel, link: link, gongu: gongu, sellers: sellers, goods: goods, turnover: turnover, monitor: monitor, overseas: overseas, alerts: alerts, merge: merge, verdict: verdict, board: board, ack: ack, calendar: calendar, checks: checks, partners: partners };
 });

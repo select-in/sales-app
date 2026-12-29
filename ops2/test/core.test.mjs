@@ -24,7 +24,7 @@ test('정산: 통장 자료 기간 밖은 「없음」이지 미입금이 아니
   assert.equal(C.settlements(T, '2026-12-28').rows[0].late, false); const s = C.settlements(T, T0).rows[0]; assert.equal(s.late, true); assert.equal(s.cash, '통장자료 없음');
 });
 const cfg = (d = '2026-12-28', range = '2026-10-01~2026-12-31') => mk('config', [GEN, SEL].flatMap(c => [{ 키: 'krm_synced_' + c, 값: d + ' 18:00' }, { 키: 'pzn_synced_' + c, 값: d + ' 18:00' }, ...(range ? [{ 키: 'krm_range_' + c, 값: range }, { 키: 'pzn_range_' + c, 값: range }] : [])])), GEN = '겐더샵', SEL = '셀렉트인';
-const L_ = T => C.ledger(T), DAY = base({ ledger: mk('ledger', [led({ 날짜: '2026-12-28' })]) });
+const L_ = T => C.ledger(T), DAY = base({ ledger: mk('ledger', [led({ 날짜: '2026-12-28' }), led({ 날짜: '2026-12-28', 법인: '겐더샵', 쇼핑몰ID: 'g1', 매출액: '1' })]) });
 const kr = o => ({ 계정: '겐더샵', 주문번호: 'A1', 상태: '판매자 지급완료', 판매가: '50000', 주문일: '2026-11-30 1:00', 정산일: '2026-12-02 0:01', ...o });
 test('크림 매출 누락: 정산일 기준, 취소 제외', () => { const T = base({ ledger: DAY.ledger, config: cfg(), kream: mk('kream', [kr(), kr({ 주문번호: 'A2', 상태: '취소' }), kr({ 주문번호: 'A3', 상태: '정산 대기' })]) }), g = C.resellGap(T, L_(DAY), ['2026-11', '2026-12']); assert.equal(g.length, 2); assert.equal(g[0].gap, 0); assert.equal(g[1].gap, 100000); assert.equal(g[1].st, '장부 누락'); });
 const ev = o => ({ '년/월': '202612', '시작일-종료일': '1201-1204', 확정구분: '정산예정', '셀러명(벤더사명)제품명(업체명)': '가셀러/나상품', 셀러명: '가셀러', ...o });
