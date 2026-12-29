@@ -23,12 +23,19 @@ export function gasBundle(priv, commit) {
   if (/<script src=/.test(page)) throw new Error('합쳐지지 않은 스크립트가 있음');
   if (priv) { const need = ['OWNER', 'SKIP_SHOP_IDS', ...Object.keys(JSON.parse(r('contract.json')).books).map(k => 'BOOK_' + k)], k = Object.keys(priv), miss = need.filter(x => !priv[x]), odd = k.filter(x => !need.includes(x)); if (miss.length || odd.length) throw new Error('비공개 설정 확인: 없음 ' + miss.join(', ') + ' / 모름 ' + odd.join(', ')); if (!/^[^@\s,]+@[^@\s,]+$/.test(priv.OWNER)) throw new Error('대표 계정은 이메일 하나여야 함'); }
   const head = '// SELECT-IN OPS 2.0 설치본 · 커밋 ' + commit + '\nvar OPS2_BUILD = ' + JSON.stringify(commit) + ';\n' + (priv ? 'var OPS2_PRIVATE = ' + JSON.stringify(priv, null, 1) + ';\n' : '');
-  return { 'Code.gs': head + ['server/Contract.gs', 'server/Gate.gs', 'server/Read.gs', 'gas/App.gs'].map(r).join('\n'), 'index.html': page, 'appsscript.json': r('gas/appsscript.json') };
+  return { 'Code.gs': head + ['server/Contract.gs', 'server/Gate.gs', 'server/Read.gs', 'gas/Owner.gs', 'gas/App.gs'].map(r).join('\n'), 'index.html': page, 'appsscript.json': r('gas/appsscript.json') };
 }
-if (process.argv[2] === '--gas') {
+// 1차 테스트판: 로그인·화면만. 시트 읽기 코드·시트 ID·시트 권한이 없고 합성자료만 보여준다. owner = 승인된 대표 이메일 하나
+export function testBundle(owner, commit) {
+  if (typeof owner !== 'string' || !/^[^@\s,]+@[^@\s,]+$/.test(owner)) throw new Error('대표 계정은 이메일 하나여야 함');
+  const B = { 'Code.gs': '// SELECT-IN OPS 2.0 1차 테스트판(합성자료) · 커밋 ' + commit + '\nvar OPS2_BUILD = ' + JSON.stringify(commit + ' (테스트판)') + ';\nvar OPS2_PRIVATE = ' + JSON.stringify({ OWNER: owner }) + ';\n' + ['server/Contract.gs', 'server/Gate.gs', 'gas/Demo.gs', 'gas/Owner.gs', 'gas/Test.gs'].map(r).join('\n'), 'index.html': gasBundle(null, commit)['index.html'], 'appsscript.json': r('gas/test.appsscript.json') };
+  const code = B['Code.gs'].replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ''); if (/Sheets\b|SpreadsheetApp|DriveApp|UrlFetchApp|PropertiesService|CacheService|ScriptApp|GmailApp|MailApp|getOAuthToken|BOOK_[A-Z0-9]+\s*[:=]|\b1[A-Za-z0-9_-]{43}\b/.test(code)) throw new Error('테스트판에 실제 자료로 이어지는 코드나 값이 있음');
+  return B;
+}
+if (process.argv[2] === '--gas' || process.argv[2] === '--gas-test') {
   const o = path.resolve(process.argv[3] || ''), g = a => execFileSync('git', a, { cwd: d, encoding: 'utf8' }).trim(); if (!process.argv[3] || (o + path.sep).startsWith(path.resolve(d, '..') + path.sep)) throw new Error('설치본은 저장소 밖에 만드세요');
   if (process.argv[4] && g(['status', '--porcelain', '--', '.'])) throw new Error('커밋하지 않은 변경이 있어 실제 설치본을 만들지 않음');
-  checkPublic(path.join(d, 'web')); const B = gasBundle(process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : null, g(['rev-parse', 'HEAD'])); fs.mkdirSync(o, { recursive: true }); for (const f in B) fs.writeFileSync(path.join(o, f), B[f]); console.log('설치본 ' + Object.keys(B).length + '개 파일'); process.exit(0);
+  checkPublic(path.join(d, 'web')); const P = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : null, B = process.argv[2] === '--gas-test' ? testBundle(P && P.OWNER, g(['rev-parse', 'HEAD'])) : gasBundle(P, g(['rev-parse', 'HEAD'])); fs.mkdirSync(o, { recursive: true }); for (const f in B) fs.writeFileSync(path.join(o, f), B[f]); console.log('설치본 ' + Object.keys(B).length + '개 파일'); process.exit(0);
 }
 if (process.argv[2] === '--check') { checkPublic(process.argv[3]); process.exit(0); }
 const [, , out, tables, books] = process.argv;

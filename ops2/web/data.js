@@ -62,11 +62,12 @@ var OPS2_DATA = (function () {
     return Promise.all([work(), work(), work(), work()]).then(function () { if (bad > 6) throw new Error('구글시트에서 읽지 못했어요'); });
   }
   /* 확인 기록을 읽지 못했으면 { ro: true }. 이때 저장하면 기존 기록을 빈 값으로 덮어쓰게 되므로 저장을 막는다 */
+  function isMap(x) { return !!x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).every(function (k) { return x[k] && typeof x[k] === 'object'; }); }
   function loadAck() {
     var ls = function () { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (e) { return {}; } };
-    if (mode === 'gas') return gas('ops2State').then(function (j) { build = j.build || ''; return j.store && typeof j.store === 'object' ? { store: j.store } : { store: {}, ro: true }; }).catch(function () { return { store: {}, ro: true }; });
-    if (mode === 'api') return json('/api/state').then(function (j) { if (!j || !j.store || typeof j.store !== 'object') return { store: {}, ro: true }; return { store: j.store }; }).catch(function () { return { store: {}, ro: true }; });
-    if (mode === 'artifact') return db ? wait(db.doc('ops/alerts').get(), 10000).then(function (s) { if (!s || (!s.exists && s.metadata && s.metadata.fromCache)) return { store: ls(), ro: true }; return { store: s.exists ? JSON.parse(s.data().json || '{}') : {} }; }).catch(function () { return { store: ls(), ro: true }; }) : Promise.resolve({ store: ls(), ro: true });
+    if (mode === 'gas') return gas('ops2State').then(function (j) { build = j.build || ''; return isMap(j.store) && !j.broken ? { store: j.store, demo: j.demo === true } : { store: {}, ro: true, demo: j.demo === true }; }).catch(function () { return { store: {}, ro: true }; });
+    if (mode === 'api') return json('/api/state').then(function (j) { if (!j || !isMap(j.store)) return { store: {}, ro: true }; return { store: j.store }; }).catch(function () { return { store: {}, ro: true }; });
+    if (mode === 'artifact') return db ? wait(db.doc('ops/alerts').get(), 10000).then(function (s) { if (!s || (!s.exists && s.metadata && s.metadata.fromCache)) return { store: ls(), ro: true }; if (!s.exists) return { store: {} }; var t = JSON.parse(s.data().json); return isMap(t) ? { store: t } : { store: ls(), ro: true }; }).catch(function () { return { store: ls(), ro: true }; }) : Promise.resolve({ store: ls(), ro: true });
     return Promise.resolve({ store: ls() });
   }
   function saveAck(store) {

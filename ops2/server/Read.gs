@@ -15,11 +15,18 @@ function ops2Tables_(group) {
   });
   return out;
 }
-/* 속성 한 칸은 9KB까지라 나눠 담는다 */
+/* 속성 한 칸은 9KB까지라 나눠 담는다. 칸 수·전체 길이·내용 합을 함께 적어, 한 칸이라도 없거나 바뀌거나 섞이면 정상 기록으로 보지 않는다 */
+function ops2Sum_(t) { var h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0; } return h.toString(16); }
+/* 돌려주는 값: 기록(없으면 빈 기록) 또는 null = 기록이 불완전함. null 이면 화면은 읽기 전용이 되고 저장도 거부한다 */
 function ops2StateGet_() {
-  var P = PropertiesService.getScriptProperties(), n = Number(P.getProperty('st_n') || 0), t = '';
-  for (var i = 0; i < n; i++) t += P.getProperty('st_' + i) || '';
-  try { return t ? JSON.parse(t) : {}; } catch (e) { return null; }   // 깨졌으면 빈 기록으로 속이지 않는다(그대로 저장되면 예전 기록이 사라짐)
+  try {
+    var P = PropertiesService.getScriptProperties(), raw = P.getProperty('st_meta'), t = '';
+    if (raw == null) return P.getProperty('st_0') == null && P.getProperty('st_n') == null ? {} : null;      // 목차만 사라졌으면 「기록 없음」이 아니라 불완전
+    var m = JSON.parse(raw); if (!m || !(m.n >= 1 && m.n <= 100 && m.n % 1 === 0)) return null;
+    for (var i = 0; i < m.n; i++) { var c = P.getProperty('st_' + i); if (c == null || c === '') return null; t += c; }
+    if (t.length !== m.len || ops2Sum_(t) !== m.sum) return null;
+    var o = JSON.parse(t); return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
+  } catch (e) { return null; }
 }
 function ops2StatePut_(store) {
   if (!store || typeof store !== 'object' || Array.isArray(store)) return { error: 'bad_store' };
@@ -28,6 +35,9 @@ function ops2StatePut_(store) {
   var t = JSON.stringify(ok), L = []; for (var i = 0; i < t.length; i += 2800) L.push(t.slice(i, i + 2800));   // 한글 3바이트 기준 9KB 이하
   if (L.length > 100) return { error: 'too_big' };
   var lock = LockService.getScriptLock(); lock.waitLock(10000);
-  try { var P = PropertiesService.getScriptProperties(), v = { st_n: String(L.length) }; L.forEach(function (x, i) { v['st_' + i] = x; }); P.setProperties(v); } finally { lock.releaseLock(); }
+  try {
+    if (ops2StateGet_() === null) return { error: 'state_broken' };      // 불완전한 기록 위에 덮어쓰면 예전 기록을 영영 잃는다
+    var v = { st_meta: JSON.stringify({ n: L.length, len: t.length, sum: ops2Sum_(t) }) }; L.forEach(function (x, i) { v['st_' + i] = x; }); PropertiesService.getScriptProperties().setProperties(v); if (ops2StateGet_() === null) return { error: 'state_broken' };
+  } finally { lock.releaseLock(); }
   return { ok: true };
 }

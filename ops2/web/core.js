@@ -179,10 +179,12 @@
       /* 포이즌 주문일 금액(운영 지표): 이 달에 주문된 거래가 다 모였다고 말할 수 있을 때만 확정값(ops). 아니면 읽은 것만(opsKnown)과 이유(opsWhy).
        * 거래성공일로 모은 범위는 이 달 1일부터 마지막 동기화 전날까지 이어져야 한다(이달 주문이 다음 달에 성공할 수 있음) */
       if (pf === '포이즌' && !bad(T, id)) {
-        var O = every.filter(function (x) { return x.od.slice(0, 7) === ym; }), rg = rangeOf(T, corp, pf), lose = R[id].filter(function (x) { var ok = x.corp === GEN || x.corp === SEL; return isSale(x) && ((ok && x.corp === corp && !x.od) || (!ok && (!x.od || x.od.slice(0, 7) === ym))); }).length;
-        g.opsKnown = O.length ? S(O) : null; g.opsN = O.length; g.opsTo = rg ? (rg.last < end ? rg.last : end) : '';
-        g.opsWhy = !sync ? '동기화 기록이 없음' : add(sync, -1) < a ? '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')' : O.some(function (x) { return x.amt == null; }) ? '판매가가 빈 주문이 있음' : lose ? '주문일이나 법인이 없는 판매 ' + lose + '건이 있음' : !rg ? '수집 범위 기록이 없음 (마지막 동기화 ' + sync + ')' : !rg.ok ? '수집 범위가 ' + byWhy(rg.by) + ' 다 모였는지 알 수 없음' : rg.from > a || rg.to < (rg.by === '주문일' ? g.opsTo : rg.last) ? '수집 범위(' + rg.from + '~' + rg.to + ')가 이 달 주문을 다 덮지 않음' : '';
-        g.ops = g.opsWhy ? null : S(O);
+        var O = every.filter(function (x) { return x.od.slice(0, 7) === ym; }), rg = rangeOf(T, corp, pf), lim = rg ? (rg.last < end ? rg.last : end) : '',
+          // 화면에 「lim 까지」라고 적으므로 그 뒤 주문은 넣지 않는다. 마지막 동기화 전날 뒤에 성공한 거래도 하루가 다 모이지 않은 것이라 넣지 않는다
+          In = O.filter(function (x) { return x.od <= lim && !(x.ok && x.ok > rg.last); }), lose = R[id].filter(function (x) { var ok = x.corp === GEN || x.corp === SEL; return isSale(x) && ((ok && x.corp === corp && !x.od) || (!ok && (!x.od || x.od.slice(0, 7) === ym))); }).length;
+        g.opsKnown = O.length ? S(O) : null; g.opsN = In.length; g.opsTo = lim; g.opsLate = rg ? O.length - In.length : 0; g.opsNoOk = In.filter(function (x) { return !x.ok; }).length;
+        g.opsWhy = !sync ? '동기화 기록이 없음' : add(sync, -1) < a ? '이 달 자료를 아직 모으지 않음 (마지막 ' + sync + ')' : (rg ? In : O).some(function (x) { return x.amt == null; }) ? '판매가가 빈 주문이 있음' : lose ? '주문일이나 법인이 없는 판매 ' + lose + '건이 있음' : !rg ? '수집 범위 기록이 없음 (마지막 동기화 ' + sync + ')' : !rg.ok ? '수집 범위가 ' + byWhy(rg.by) + ' 다 모였는지 알 수 없음' : rg.from > a || rg.to < (rg.by === '주문일' ? g.opsTo : rg.last) ? '수집 범위(' + rg.from + '~' + rg.to + ')가 이 달 주문을 다 덮지 않음' : '';
+        g.ops = g.opsWhy ? null : S(In);
       }
       /* 기준 날짜가 없거나 법인을 모르는 판매 행: 이 달에 들어올 수 있으면 이 달은 확정하지 않는다.
        * 정산일은 주문일보다 빠를 수 없고 지급예정일보다 늦을 수 없으므로, 그 사이에 이 달이 걸치면 영향을 받는다. 둘 다 없으면 모든 달 */
@@ -497,7 +499,7 @@
   }
   /* 회전·추가 사입: 월마감RAW(사방넷 주문) 기간의 판매수량 ÷ 일수 → 지금 재고로 며칠. 회수(반품) 행은 뺀다 */
   function turnover(T, G) {
-    var R = objs(T, 'raw').filter(function (r) { return /^주문/.test(r['상태구분']); }), ds = R.map(function (r) { return String(r['주문일']); }).filter(function (d) { return /^\d{8}$/.test(d); }).sort(); if (!ds.length) return { rows: [], from: '', to: '' };
+    var R = objs(T, 'raw').filter(function (r) { return /^주문/.test(r['상태구분']); }), ds = R.map(function (r) { return String(r['주문일']); }).filter(function (d) { return /^\d{8}$/.test(d); }).sort(); if (!ds.length) return { rows: [], dead: [], from: '', to: '' };
     var f = function (d) { return d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6); }, from = f(ds[0]), to = f(ds[ds.length - 1]), days = diff(to, from) + 1, st = group(G.pos, function (p) { return p.prd; });
     var by = group(R.filter(function (r) { return r['품번']; }), function (r) { return String(r['품번']); });
     var rows = Object.keys(by).map(function (k) {

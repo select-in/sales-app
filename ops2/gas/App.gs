@@ -3,12 +3,6 @@
  *  ① appsscript.json 의 access = MYSELF: 배포한 구글 계정으로 로그인한 사람만 구글이 들여보낸다
  *  ② ops2Owner_(): 들어온 계정 = 배포한 계정 = 승인된 대표 계정일 때만 화면과 자료를 준다. 배포 창에서 「모든 사용자」로 잘못 골라도 남의 이메일은 빈칸이거나 달라서 거부된다
  * 브라우저에서 부를 수 있는 함수는 이름 끝에 _ 가 없는 것뿐: doGet, ops2Tables, ops2State, ops2Save, ops2Live */
-function ops2Mail_(u) { try { return String(u.getEmail() || '').trim().toLowerCase(); } catch (e) { return ''; } }
-function ops2Owner_() {
-  var ok = String(ops2Conf_('OWNER') || '').trim().toLowerCase(), me = ops2Mail_(Session.getActiveUser()), run = ops2Mail_(Session.getEffectiveUser());
-  return /^[^@\s,]+@[^@\s,]+$/.test(ok) && me === ok && run === ok;
-}
-function ops2Need_() { if (!ops2Owner_()) throw new Error('denied'); }
 /* 자료 연결 스위치. 설치 직후는 꺼짐: 접근 시험이 끝나기 전에는 시트를 읽지 않는다. 문제가 생기면 화면에서 바로 끈다 */
 function ops2On_() { return PropertiesService.getScriptProperties().getProperty('LIVE') === 'on'; }
 function doGet() {

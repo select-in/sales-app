@@ -13,7 +13,9 @@ B. 브라우저 ─ Cloudflare Access 로그인 ─ functions/api ─ 서명 ─
 | `server/Gate.gs` | 머리글 이름으로 필요한 열만 자르기, 개인 이름 가리기 |
 | `server/Code.gs` | 읽기 전용 자료 서버(별도 Apps Script 프로젝트). 서명 확인, 확인 표시 저장 |
 | `server/Read.gs` | 시트 읽기·확인 표시 저장 (A·B 공용) |
-| `gas/App.gs` | 구글 로그인 웹앱. 계정 확인, 자료 연결 스위치 |
+| `gas/App.gs` | 구글 로그인 웹앱. 자료 연결 스위치 |
+| `gas/Owner.gs` | 방문 = 배포 = 승인 계정 확인 (웹앱·테스트판 공용) |
+| `gas/Test.gs` `gas/Demo.gs` | 1차 테스트판과 합성자료 |
 | `functions/_middleware.js` | 화면 파일을 포함한 모든 요청의 로그인 검사 |
 | `functions/api/[[path]].js` | 자료 요청을 서명해 전달 |
 | `lib/auth.js` | 로그인 증명 검증, 대표 허용 목록, 서명 (위 둘이 함께 씀) |
@@ -58,6 +60,8 @@ OPS_PRETENDARD_DIR=<npm pretendard 폴더> node ops2/test/ui-check.mjs <폴더> 
 4. 되돌리기: 배포 관리 → 수정 → 이전 버전(주소 그대로). 급하면 「실제 자료 연결 끄기」 또는 배포 보관처리
 
 잠금은 두 겹이다. 접근 설정을 잘못 골라도 코드가 방문 계정 = 배포 계정 = 승인 계정을 다시 확인한다.
+
+**1차 테스트판**(로그인·화면만): `node ops2/tools/build.mjs --gas-test <저장소 밖 폴더> <{OWNER}가 든 json>`. 합성자료만 보여주며 시트 읽기 코드·시트 ID·시트 권한이 묶음에 없어 실제 자료를 켤 수 없다. 권한은 이메일 확인 하나.
 
 ### B. Cloudflare (보류)
 1. Cloudflare Pages 프로젝트(직접 올리기, 프로덕션 가지 `production`, 저장소 자동 배포 끔). 주소는 무료 `*.pages.dev`
