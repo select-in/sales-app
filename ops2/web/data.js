@@ -6,7 +6,7 @@
 var OPS2_DATA = (function () {
   var SERVER = 'Google Sheets', LS = 'ops2.ack', mode = '', mcp = null, db = null, books = null;
   function wait(p, ms) { return Promise.race([p, new Promise(function (ok) { setTimeout(function () { ok(null); }, ms); })]); }
-  function json(u, o) { return fetch(u, o).then(function (r) { if (!r.ok) throw Object.assign(new Error('응답 ' + r.status), { status: r.status }); return r.json(); }); }
+  function json(u, o) { return fetch(u, Object.assign({ redirect: 'manual' }, o)).then(function (r) { if (r.type === 'opaqueredirect') throw Object.assign(new Error('로그인 만료'), { status: 401 }); if (!r.ok) throw Object.assign(new Error('응답 ' + r.status), { status: r.status }); return r.json(); }); }
   function colName(i) { var s = ''; i++; while (i) { s = String.fromCharCode(65 + (i - 1) % 26) + s; i = Math.floor((i - 1) / 26); } return s; }
   function values(book, range) {
     return mcp.callTool(SERVER, 'get_values', { spreadsheetId: books[book], range: range }).then(function (r) { var p = r.payload; if (typeof p === 'string') p = JSON.parse(p); return (p && p.values) || []; });
@@ -45,7 +45,14 @@ var OPS2_DATA = (function () {
   /* 원본별로 하나씩 갱신. 실패한 원본은 err로 표시하고, 다른 원본은 계속 */
   function live(onPart) { return mode === 'artifact' && (!mcp || !books) ? connect().then(function () { return read(onPart); }) : read(onPart); }      // 연결이 늦게 허용돼도 「새로 불러오기」로 다시 붙는다
   function read(onPart) {
-    if (mode === 'api') return Promise.all(['core', 'goods', 'gongu', 'source'].map(function (g) { return json('/api/tables?g=' + g, { credentials: 'same-origin' }).then(function (j) { onPart(j.tables); }); }));
+    if (mode === 'api') {
+      var fail = [], G = ['core', 'goods', 'gongu', 'source'];
+      return Promise.all(G.map(function (g) {
+        return json('/api/tables?g=' + g, { credentials: 'same-origin' }).then(function (j) { if (!j || !j.tables) throw new Error('자료 서버 응답 없음'); onPart(j.tables); }).catch(function (e) {
+          fail.push(e); var o = {}; Object.keys(OPS2_CONTRACT.sources).forEach(function (k) { if (OPS2_CONTRACT.sources[k].group === g) o[k] = { err: '자료 서버에서 읽지 못함', tab: OPS2_CONTRACT.sources[k].tab }; }); onPart(o);      // 묶음 하나가 실패해도 나머지는 보여주고, 실패한 원본은 「확인 불가」
+        });
+      })).then(function () { var no = fail.filter(function (e) { return e.status === 401 || e.status === 403; })[0]; if (no) throw no; if (fail.length === G.length) throw fail[0]; });
+    }
     if (!mcp || !books) return Promise.reject(new Error(!mcp ? '미연동: 이 화면에서 구글시트 연결을 쓸 수 없어요' : '미연동: 시트 연결 정보를 읽지 못했어요'));
     var ids = Object.keys(OPS2_CONTRACT.sources), bad = 0;
     function work() { var id = ids.shift(); if (!id) return Promise.resolve(); return one(id).then(function (t) { var o = {}; o[id] = t; if (t.err) bad++; onPart(o); return bad > 6 ? null : work(); }); }

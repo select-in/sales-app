@@ -1,6 +1,12 @@
 // 로그인 증명(Cloudflare Access JWT) 검증과 자료 서버 요청 서명. 화면 파일과 /api 가 같은 검사를 쓴다.
 // 환경값(비밀): ACCESS_TEAM, ACCESS_AUD, OWNERS(이메일 쉼표 구분), GATE_URL, GATE_KEY — 하나라도 없으면 전부 거부한다.
-export const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+// 응답 보안 머리글. 정적 파일의 _headers 가 빠지는 경우에도 같은 값이 붙도록 코드에서 한 번 더 넣는다
+export const SAFE = {
+  'cache-control': 'no-store, private', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow', 'x-frame-options': 'DENY', 'strict-transport-security': 'max-age=31536000', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+};
+export const harden = r => { const x = new Response(r.body, r); for (const k in SAFE) x.headers.set(k, SAFE[k]); x.headers.delete('access-control-allow-origin'); return x; };
+export const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', ...SAFE } });
 const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const txt = s => JSON.parse(new TextDecoder().decode(b64(s)));
 let certs = { at: 0, tried: 0, iss: '', keys: [] };

@@ -7,3 +7,5 @@ snap*.json
 *.pdf
 *.png
 dist/
+node_modules/
+.wrangler/

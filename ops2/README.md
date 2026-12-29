@@ -44,10 +44,18 @@ OPS_PRETENDARD_DIR=<npm pretendard 폴더> node ops2/test/ui-check.mjs <폴더> 
 ```
 
 ## 배포 (대표 승인 후)
-1. 새 Apps Script 프로젝트에 `server/` 4개 파일을 넣고 스크립트 속성 `OPS2_KEY`, `BOOK_*`, `SKIP_SHOP_IDS`(이중 수집이라 뺄 판매계정, 없으면 `none`) 등록 → 웹 앱 배포
-2. Cloudflare Pages 프로젝트: 루트 `ops2`, 빌드 명령 `node tools/build.mjs --dist`, 출력 `dist`(허용목록 파일만 복사하고, 실데이터가 보이면 빌드가 멈춤). 비밀값 `ACCESS_TEAM` `ACCESS_AUD` `OWNERS` `GATE_URL` `GATE_KEY`
-3. Cloudflare Access 앱을 **사용자 도메인과 `*.pages.dev` 주소 둘 다**에 건다. 설정 전에는 화면과 API가 모두 503
-4. 검증 후 사용자 도메인 연결. 되돌리기는 Pages의 이전 배포 선택
+흐름: Claude 개발(`claude/ops2`) → ChatGPT 독립 검증 → 검증된 커밋에 `ops2-v숫자` 태그 → 자동 시험 → 대표 승인 → 배포 → 접근 시험 → 실패하면 직전 배포로 자동 복귀. 코드 원본은 이 저장소 하나다.
+
+1. Cloudflare Pages 프로젝트(직접 올리기, 프로덕션 가지 `production`, 저장소 자동 배포 끔). 주소는 무료 `*.pages.dev`
+2. Pages 설정에서 production·preview 모두 **fail closed**. preview에는 값을 넣지 않는다
+3. Access 앱 하나에 기본 주소와 `*.` 배포별 주소를 함께 넣고, 허용 규칙은 대표 이메일만. 우회·전체 허용·도메인 전체 허용 금지
+4. 새 Apps Script 프로젝트에 `server/` 4개 파일, 스크립트 속성 `OPS2_KEY`, `BOOK_*`, `SKIP_SHOP_IDS`(없으면 `none`) → 웹 앱 배포
+5. Pages 프로덕션 비밀값 `ACCESS_TEAM` `ACCESS_AUD` `OWNERS` `GATE_URL` `GATE_KEY` (모두 암호화)
+6. GitHub 환경 `ops2-production`에 승인자와 비밀값 `OPS2_CF_TOKEN`(Pages 편집·Access 읽기만) `OPS2_CF_ACCOUNT` `OPS2_CF_PROJECT`
+7. 태그를 올리면 `ops2-release`가 2·3·5번 설정을 다시 확인하고, 하나라도 어긋나면 배포하지 않는다
+
+순서가 어긋나도 열리지 않는다: 비밀값이나 로그인 설정이 없으면 화면과 API가 모두 거부된다.
+배포 전 시험(가짜 자료, 실제 실행 엔진): `OPS_WRANGLER_DIR=<miniflare·wrangler 폴더> node ops2/test/edge.mjs`
 
 ## 규칙
 - 이 저장소는 공개다. 시트 ID, 이메일, 키, 실데이터, 보안 점검 상세를 올리지 않는다(테스트가 검사한다).

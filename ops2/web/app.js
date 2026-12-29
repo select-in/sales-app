@@ -229,7 +229,7 @@
     if (S.busy) return; S.busy = true; draw(); var n = 0, had = !!X.L, N = {};
     OPS2_DATA.live(function (part) { Object.keys(part).forEach(function (k) { N[k] = part[k]; n++; }); status('구글시트에서 최신 자료를 읽는 중 ' + n + '/' + Object.keys(OPS2_CONTRACT.sources).length); }).then(function () {
       S.T = Object.assign({}, S.T, N); S.live = true; S.at = new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16).replace('T', ' '); S.busy = false; calc(); save(); status(S.at + ' 구글시트 원본 기준'); draw();
-    }).catch(function (e) { S.busy = false; status((e.status === 401 || e.status === 403 ? '로그인이 필요해요.' : e.message) + (had ? ' · ' + S.at + ' 저장본을 보여주고 있어요' : ''), 1); draw(); });
+    }).catch(function (e) { S.busy = false; status((e.status === 401 || e.status === 403 ? '로그인이 끝났어요. 새로고침해서 다시 로그인해 주세요.' : e.message) + (had ? ' · ' + S.at + ' 저장본을 보여주고 있어요' : ''), 1); draw(); });
   }
   OPS2_DATA.init().then(function (mode) {
     return OPS2_DATA.loadAck().then(function (r) { S.store = r.store || {}; S.ro = !!r.ro; return OPS2_DATA.snapshot().catch(function () { return null; }); }).then(function (j) {
