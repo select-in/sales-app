@@ -166,7 +166,9 @@
       msg('입찰 중 읽는 중…');
       return collectBids().then(function (B) { res.bids = B; }, function () { res.bids = null; });
     }).then(function () {
-      var m = res.rows[0] && res.rows[0].merchantId; res.merchantId = m || '';
+      var ids = {}; res.rows.forEach(function (r) { if (r.merchantId) ids[r.merchantId] = 1; }); ids = Object.keys(ids);
+      if (ids.length > 1) throw new Error('읽는 도중 포이즌 로그인이 바뀌었어요. 저장하지 않았어요. 다시 [지금 동기화]를 눌러 주세요');
+      res.merchantId = ids[0] || '';
       return res;
     });
   }
@@ -174,7 +176,8 @@
   /* ---------- 계정 고정 (포이즌 판매자 번호 ↔ 겐더샵/셀렉트인) ---------- */
   function acctMap() { try { return JSON.parse(LS('opsPznMap') || '{}'); } catch (e) { return {}; } }
   function checkAcct(res, ev) {
-    var id = res.merchantId; if (!id) return res;
+    var id = res.merchantId;   // 번호를 못 읽으면 어느 법인 로그인인지 알 수 없음 → 저장하지 않고 멈춤 (2026-12-30 대장 지시)
+    if (!id) throw new Error('포이즌 판매자 번호를 읽지 못해 어느 법인인지 확인할 수 없어요. 저장하지 않았어요.' + (res.rows.length ? '\n다시 해도 같으면 알려 주세요' : '\n읽은 주문이 한 건도 없어요. 주문 관리 화면이 다 열린 뒤 다시 눌러 주세요'));
     var map = acctMap(), sel = res.account;   // 읽는 도중 선택이 바뀌어도 시작할 때 계정 기준
     if (want && map[id] && map[id] !== want) { setCur(map[id]); throw new Error('아직 「' + map[id] + '」 로그인이에요. 「' + want + '」 계정으로 로그인해 주세요'); }
     setCur(map[id] || '');
@@ -184,6 +187,8 @@
     }
     if (!map[id]) {
       if (!ev) throw new Error('처음 보는 포이즌 로그인이에요. 계정을 확인하고 [지금 동기화]를 눌러 주세요');
+      var used = Object.keys(map).filter(function (k) { return map[k] === sel; })[0];
+      if (used && !confirm('「' + sel + '」은 다른 포이즌 로그인(번호 끝 ' + used.slice(-4) + ')에 연결돼 있어요.\n지금 로그인한 계정(번호 끝 ' + id.slice(-4) + ')도 「' + sel + '」로 저장할까요?')) throw new Error('취소했어요. 저장하지 않았어요');
       map[id] = sel; LS('opsPznMap', JSON.stringify(map));
     }
     return res;
