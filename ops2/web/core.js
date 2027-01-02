@@ -359,9 +359,10 @@
   function coreName(v) { return String(v || '').replace(/\(주\)|㈜|주식회사|유한회사|\s/g, '').toLowerCase(); }
   function bank(T, today) {
     /* 거래번호는 통장마다 따로 매겨질 수 있다. 같은 번호라도 통장이 다르면 서로 다른 거래라 둘 다 남긴다. 이때 번호만으로는 어느 쪽인지 모르므로 통장까지 넣은 번호로 바꿔 부른다(번호만 적힌 예전 연결은 다시 골라야 한다) */
-    var by = {}, out = [], accs = {}, tag = function (s) { for (var h = 7, i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h.toString(36); }; objs(T, 'bank').forEach(function (r) { var i = String(r['ID'] || '').trim(), a = String(r['통장'] || '').trim(); if (i && a && ymd(r['일자'])) (accs[i] = accs[i] || {})[a] = 1; });
+    var by = {}, out = [], accs = {}; objs(T, 'bank').forEach(function (r) { var i = String(r['ID'] || '').trim(), a = String(r['통장'] || '').trim(); if (i && ymd(r['일자'])) { var z = accs[i] = accs[i] || { n: 0, k: {}, no: 0 }; z.n++; z.k['$' + a] = 1; if (!a) z.no++; } });      // 통장 이름은 줄이지 않고 그대로 비교한다(줄이면 다른 통장이 같아질 수 있다)
     objs(T, 'bank').forEach(function (r) {
-      var b = { id: String(r['ID'] || '').trim(), corp: r['법인'], acc: r['통장'], d: ymd(r['일자']), in: num(r['입금']), out: num(r['출금']), memo: String(r['적요'] || ''), mark: String(r['매칭'] || '').trim(), row: r._row }; if (!b.d) return; var ac = String(b.acc || '').trim(), many = b.id && Object.keys(accs[b.id] || {}).length > 1; if (many) b.id += '@' + (ac ? tag(ac) : '?'); if (many && !ac) b.clash = 1;
+      var b = { id: String(r['ID'] || '').trim(), corp: r['법인'], acc: r['통장'], d: ymd(r['일자']), in: num(r['입금']), out: num(r['출금']), memo: String(r['적요'] || ''), mark: String(r['매칭'] || '').trim(), row: r._row }; if (!b.d) return; var ac = String(b.acc || '').trim(), z = b.id ? accs[b.id] : null, un = z && z.no && z.n > 1; if (z && (un || Object.keys(z.k).length > 1)) b.id = JSON.stringify([b.id, ac].concat(ac ? [] : [b.row])); if (un) b.clash = b.vague = 1;      // 같은 번호 가운데 통장이 빈 줄이 있으면 같은 거래인지 알 수 없다 → 지우지 않고 모두 「확인 필요」로 둔다
+     
       var o = b.id && by[b.id]; if (o) { if (o.corp !== b.corp || o.d !== b.d || o.in !== b.in || o.out !== b.out) o.clash = 1; if (b.mark && b.mark !== o.mark) { if (o.mark) o.marks = (o.marks || [o.mark]).concat(b.mark); else o.mark = b.mark; } return; }      // 거래번호가 같은데 내용이 다르면 어느 쪽도 근거로 쓰지 않는다
       if (b.id) by[b.id] = b; out.push(b);
     });
@@ -382,7 +383,7 @@
     B.rows.concat(B.ahead).forEach(function (b) { if (b.in > 0) (b.marks || [b.mark]).filter(Boolean).forEach(function (m) { claim.push({ s: byKey[m] || { key: m }, b: b }); }); });      // 매칭 칸의 번호가 정산일정에 없어도 「다른 정산의 돈」이라는 기록이므로 충돌로 본다
     Object.keys(links || {}).forEach(function (k) { var s = k.indexOf('#m|') === 0 && links[k] && links[k].ref ? byKey[k.slice(3)] : null, b = s && s.corp === SEL && refOf(links[k].ref); if (b) claim.push({ s: s, b: b }); });
     S.forEach(function (s) { var n = noteDay(s); if (n && claim.some(function (x) { return x.s === s && x.b.d.slice(5) !== n; })) { s.maybe = s.fight = '정산일정 비고에 적힌 입금일과 연결된 입금 날짜가 다름'; s.broken = 1; } });
-    claim.forEach(function (x) { x.b.owner = x.s; });
+    claim.forEach(function (x) { x.b.owner = x.s; if (x.b.clash && !x.s.fight) { x.s.maybe = x.b.vague ? '같은 거래번호에 통장 이름이 빠진 줄이 있어 같은 입금인지 모름' : '같은 거래번호에 내용이 다른 입금이 있음'; x.s.broken = 1; } });
     claim.forEach(function (x) { claim.forEach(function (y) { if (x === y) return; if (x.s === y.s && x.b !== y.b) x.s.fight = '이 정산에 서로 다른 입금이 연결돼 있음. 하나만 남겨 주세요'; if (x.b === y.b && x.s !== y.s) x.s.fight = '같은 입금이 다른 정산에도 연결돼 있음. 하나만 남겨 주세요'; }); });
     claim.forEach(function (x) { if (x.s.fight) { x.s.maybe = x.s.fight; x.s.broken = 1; } });
     // 기준일보다 뒤 날짜로 적힌 입금은 아직 들어온 돈이 아니다. 연결·매칭이 돼 있어도 확정하지 않는다
@@ -441,10 +442,10 @@
       if (X.length !== 1) { M.forEach(function (v) { if (s.from && !X.length ? false : true) v.why = '같은 거래처 계산서가 여러 장이라 입금을 나눠 붙이지 못함'; }); return; }
       var v = X[0]; if (s.done) v.got += s.bank; else if (s.paid) v.said += s.amt || 0; else v.plan.push({ d: s.d, amt: s.amt, st: s.st });
     });
-    S.bank.rows.forEach(function (b) { if (b.used || !(b.in > 0)) return; var m = coreName(b.memo); I.filter(function (v) { return v.core.length >= 2 && v.corp === b.corp && b.d >= v.issued && m.indexOf(v.core) >= 0; }).forEach(function (v) { v.loose += b.in; }); });
+    S.bank.rows.forEach(function (b) { if (b.used || !(b.in > 0)) return; var m = coreName(b.memo); I.filter(function (v) { return v.core.length >= 2 && v.corp === b.corp && b.d >= v.issued && m.indexOf(v.core) >= 0; }).forEach(function (v) { if (b.clash) v.vague = 1; else v.loose += b.in; }); });      // 같은 입금인지 모르는 줄은 금액에 더하지 않는다
     return I.map(function (v) {
       v.bal = v.amt == null ? null : v.amt - v.got; v.planSum = sum(v.plan, function (p) { return p.amt; }); v.late = !!v.due && v.due < today && v.bal !== 0;
-      if (!v.why) v.why = v.bal != null && v.bal < 0 ? '입금이 발행액보다 많음' : v.bal === 0 ? '입금은 모두 확인, 장부에 입금확인(Y) 없음' : v.loose ? '통장에 아직 연결 못 한 입금 ' + won(v.loose) + '원' : v.said ? '입금됐다고 적힌 ' + won(v.said) + '원은 통장 확인 전' : ''; return v;
+      if (!v.why) v.why = v.bal != null && v.bal < 0 ? '입금이 발행액보다 많음' : v.bal === 0 ? '입금은 모두 확인, 장부에 입금확인(Y) 없음' : v.loose ? '통장에 아직 연결 못 한 입금 ' + won(v.loose) + '원' : v.vague ? '거래번호가 겹치고 통장 이름이 빠져 같은 입금인지 모르는 줄이 있음' : v.said ? '입금됐다고 적힌 ' + won(v.said) + '원은 통장 확인 전' : ''; return v;
     });
   }
   /* 실제 정산자료가 아직 없는 판매분의 앞으로 들어올 금액(추정). 매출 한 행은 아래 칸 가운데 정확히 하나에 들어간다
@@ -503,9 +504,9 @@
   function sellers(G, today) {
     var by = group(G.filter(function (g) { return g.sk && !/^(아소부|바크)$/.test(g.sk); }), function (g) { return g.sk; });
     return Object.keys(by).map(function (k) {
-      var L = by[k], ok = L.filter(function (g) { return !g.off && g.a; }), past = ok.filter(function (g) { return g.ended; }), sold = past.filter(function (g) { return g.sales > 0; }), next = ok.filter(function (g) { return g.b >= today; }).sort(function (x, y) { return x.a < y.a ? -1 : 1; })[0], last = past.sort(function (x, y) { return x.b < y.b ? 1 : -1; })[0];
+      var L = by[k], ok = L.filter(function (g) { return !g.off && g.a; }), past = ok.filter(function (g) { return g.ended && eventState(g.st) === 'ok'; }), sold = past.filter(function (g) { return g.sales > 0; }), next = ok.filter(function (g) { return g.b >= today; }).sort(function (x, y) { return x.a < y.a ? -1 : 1; })[0], last = past.sort(function (x, y) { return x.b < y.b ? 1 : -1; })[0];
       var s = { name: L[0].seller.replace(/\(.*?\)/g, '').trim(), n: past.length, cancel: L.filter(function (g) { return g.off; }).length, sales: sum(sold, function (g) { return g.sales; }), soldN: sold.length, our: sum(past, function (g) { return g.our; }), last: last ? last.b : '', next: next ? next.a : '', link: (L.filter(function (g) { return g.link; })[0] || {}).link || '', brands: Object.keys(group(past, function (g) { return g.brand; })).slice(0, 4).join(' · ') };
-      s.owed = L.some(function (g) { return !g.off && g.vendorIn === '입금예정'; }); s.avg = s.soldN ? s.sales / s.soldN : 0; s.idle = s.last ? diff(today, s.last) : null; s.rerun = !!(s.soldN && !s.next && s.idle >= 21 && s.idle <= 120 && s.avg >= 1e6 && !s.owed);
+      s.wait = ok.filter(function (g) { return g.ended && eventState(g.st) !== 'ok'; }).length; s.owed = L.some(function (g) { return !g.off && g.vendorIn === '입금예정'; }); s.avg = s.soldN ? s.sales / s.soldN : 0; s.idle = s.last ? diff(today, s.last) : null; s.rerun = !!(s.soldN && !s.next && s.idle >= 21 && s.idle <= 120 && s.avg >= 1e6 && !s.owed);
       return s;
     }).sort(function (a, b) { return b.sales - a.sales; });
   }
