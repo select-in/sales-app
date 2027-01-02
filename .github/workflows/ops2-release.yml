@@ -1,0 +1,37 @@
+# OPS 2.0 릴리스. 「ops2-v*」 태그를 붙인 커밋만, 모든 시험을 통과하고, 대장이 승인 환경(ops2-production)에서 승인해야 배포된다.
+# 비밀값은 그 환경에만 둔다. 없으면 배포 단계가 바로 멈춘다. 기존 OPS 배포(Pages·Apps Script)와는 관계없다.
+name: ops2-release
+on:
+  push: { tags: ['ops2-v*'] }
+permissions: { contents: read }
+concurrency: { group: ops2-release, cancel-in-progress: false }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: 검증 가지에 있는 커밋인지
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/claude/ops2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: node ops2/tools/build.mjs && git diff --exit-code -- ops2
+      - run: node --test ops2/test/core.test.mjs ops2/test/auth.test.mjs ops2/test/release.test.mjs ops2/test/gas.test.mjs ops2/test/qa5.test.mjs ops2/test/seller.test.mjs ops2/test/season.test.mjs ops2/test/stage.test.mjs ops2/test/audit.test.mjs
+      - run: mkdir -p /tmp/wr && cd /tmp/wr && npm init -y >/dev/null && npm i --ignore-scripts=false miniflare@4.20260730.0 wrangler@4.177.0
+      - run: OPS_WRANGLER_DIR=/tmp/wr node ops2/test/edge.mjs
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: ops2-production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: npm i --prefix ops2 --no-save --no-package-lock wrangler@4.177.0
+      - run: node ops2/tools/build.mjs --dist && node ops2/tools/release.mjs deploy
+        env:
+          CF_TOKEN: ${{ secrets.OPS2_CF_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.OPS2_CF_ACCOUNT }}
+          CF_PROJECT: ${{ secrets.OPS2_CF_PROJECT }}
+          CF_OWNERS: ${{ secrets.OPS2_CF_OWNERS }}

@@ -1,0 +1,18 @@
+# OPS 2.0 자동 점검 (ops2 폴더가 바뀔 때만). 배포는 하지 않는다.
+name: ops2-check
+on:
+  push: { branches: ['**'], paths: ['ops2/**', '.github/workflows/ops2-*.yml'] }
+  pull_request: { paths: ['ops2/**', '.github/workflows/ops2-*.yml'] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node ops2/tools/build.mjs && git diff --exit-code -- ops2
+      - run: node ops2/tools/build.mjs --dist
+      - run: node --test ops2/test/core.test.mjs ops2/test/auth.test.mjs ops2/test/release.test.mjs ops2/test/gas.test.mjs ops2/test/qa5.test.mjs ops2/test/seller.test.mjs ops2/test/season.test.mjs ops2/test/stage.test.mjs ops2/test/audit.test.mjs
+      - run: mkdir -p /tmp/wr && cd /tmp/wr && npm init -y >/dev/null && npm i miniflare@4.20260730.0 wrangler@4.177.0
+      - run: OPS_WRANGLER_DIR=/tmp/wr node ops2/test/edge.mjs
