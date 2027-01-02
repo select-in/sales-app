@@ -19,14 +19,15 @@ if (process.argv[2] === '--dist') {
 // 구글 로그인 웹앱 설치본: 붙여넣을 파일 3개(Code.gs, index.html, appsscript.json). node build.mjs --gas <저장소 밖 폴더> [비공개설정.json]
 // 비공개 설정 = { OWNER, BOOK_SALES …, SKIP_SHOP_IDS }. 시트 ID와 이메일이 들어가므로 저장소 안에는 만들지 않는다
 // 단계판 계약서: stage1.json 에 적힌 표와 열만 남긴다. 적히지 않은 표는 이름·시트 묶음 이름까지 빠진다
-export function stageContract() {
-  const A = JSON.parse(r('contract.json')), G = JSON.parse(r('stage1.json')), S = {};
-  for (const k in G.sources) { const s = A.sources[k], g = G.sources[k]; if (!s || s.raw) throw new Error('모르는 표: ' + k); const odd = g.cols.filter(c => !s.cols.includes(c)); if (odd.length) throw new Error(k + ' 모르는 열: ' + odd.join(', ')); if (/원가|정산|이익|입금예정/.test(g.cols.join())) throw new Error('단계판에 넣을 수 없는 열: ' + k); S[k] = { ...s, ...g }; if (!g.need) S[k].need = s.need; if (s.skip || s.mask) throw new Error('단계판에 넣을 수 없는 표: ' + k); }
-  const B = {}; for (const k in S) B[S[k].book] = A.books[S[k].book]; return { version: A.version, note: '단계판', stage: { name: G.stage, open: G.open }, books: B, sources: S };
+// base 가 있으면 그 단계에 더한다. money 표시가 있는 단계만 매출장부·통장·정산 열을 넣을 수 있다(그래도 적힌 열만)
+export function stageContract(file = 'stage1.json') {
+  const A = JSON.parse(r('contract.json')), own = JSON.parse(r(file)), up = own.base ? JSON.parse(r(own.base)) : { open: [], sources: {} }, G = { ...own, open: [...up.open, ...own.open], sources: { ...up.sources, ...own.sources } }, S = {};
+  for (const k in G.sources) { const s = A.sources[k], g = G.sources[k]; if (!s || s.raw) throw new Error('모르는 표: ' + k); const odd = g.cols.filter(c => !s.cols.includes(c)); if (odd.length) throw new Error(k + ' 모르는 열: ' + odd.join(', ')); if (!own.money && /원가|정산|이익|입금예정/.test(g.cols.join())) throw new Error('단계판에 넣을 수 없는 열: ' + k); S[k] = { ...s, ...g }; if (!g.need) S[k].need = s.need; if (!own.money && (s.skip || s.mask)) throw new Error('단계판에 넣을 수 없는 표: ' + k); }
+  const B = {}; for (const k in S) B[S[k].book] = A.books[S[k].book]; return { version: A.version, note: '단계판', stage: { name: G.stage, open: G.open, money: own.money ? 1 : 0 }, books: B, sources: S };
 }
-export function stageBundle(priv, commit, demo) {
-  const K = stageContract(), full = gasBundle(null, commit)['index.html'], all = r('web/contract.js'); if (full.split(all).length !== 2) throw new Error('계약서 자리를 찾지 못함');
-  const need = demo ? ['OWNER'] : ['OWNER', ...Object.keys(K.books).map(b => 'BOOK_' + b)], P = {}; for (const k of need) { if (!priv || !priv[k]) throw new Error('비공개 설정 없음: ' + k); P[k] = priv[k]; } if (!/^[^@\s,]+@[^@\s,]+$/.test(P.OWNER)) throw new Error('대표 계정은 이메일 하나여야 함');
+export function stageBundle(priv, commit, demo, file = 'stage1.json') {
+  const K = stageContract(file), full = gasBundle(null, commit)['index.html'], all = r('web/contract.js'); if (full.split(all).length !== 2) throw new Error('계약서 자리를 찾지 못함');
+  const need = demo ? ['OWNER'] : ['OWNER', ...Object.keys(K.books).map(b => 'BOOK_' + b), ...(Object.values(K.sources).some(s => s.skip) ? ['SKIP_SHOP_IDS'] : [])], P = {}; for (const k of need) { if (!priv || !priv[k]) throw new Error('비공개 설정 없음: ' + k); P[k] = priv[k]; } if (!/^[^@\s,]+@[^@\s,]+$/.test(P.OWNER)) throw new Error('대표 계정은 이메일 하나여야 함');
   const con = 'var OPS2_CONTRACT = ' + JSON.stringify(K, null, 1) + ';\n', read = r('server/Read.gs'), cut = read.indexOf('/* 속성 한 칸은'); if (cut < 0) throw new Error('읽기 코드 경계를 찾지 못함');
   const code = '// SELECT-IN OPS 2.0 ' + K.stage.name + (demo ? ' 시험판(합성자료)' : ' 읽기 전용 설치본') + ' · 커밋 ' + commit + '\nvar OPS2_BUILD = ' + JSON.stringify(commit + ' (' + K.stage.name + (demo ? ' 시험판' : '') + ')') + ';\nvar OPS2_PRIVATE = ' + JSON.stringify(P, null, 1) + ';\n' + con + (demo ? ['server/Gate.gs', 'gas/Demo.gs', 'gas/Owner.gs', 'gas/Test.gs'].map(r).join('\n') : [r('server/Gate.gs'), read.slice(0, cut), r('gas/Owner.gs'), r('gas/Stage.gs')].join('\n'));
   const bare = code.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ''); if (/SpreadsheetApp|DriveApp|UrlFetchApp|ScriptApp|GmailApp|MailApp|getOAuthToken|ops2StatePut_|ops2Save\b.*Put_|\.(update|append|batchUpdate|clear|batchClear)\(/.test(bare) || (demo && /Sheets\b|PropertiesService/.test(bare))) throw new Error('단계판에 허용되지 않은 코드가 있음');
@@ -46,10 +47,10 @@ export function testBundle(owner, commit) {
   const code = B['Code.gs'].replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ''); if (/Sheets\b|SpreadsheetApp|DriveApp|UrlFetchApp|PropertiesService|CacheService|ScriptApp|GmailApp|MailApp|getOAuthToken|BOOK_[A-Z0-9]+\s*[:=]|\b1[A-Za-z0-9_-]{43}\b/.test(code)) throw new Error('테스트판에 실제 자료로 이어지는 코드나 값이 있음');
   return B;
 }
-if (['--gas', '--gas-test', '--stage', '--stage-test'].includes(process.argv[2])) {
+if (['--gas', '--gas-test', '--stage', '--stage-test', '--stage2', '--stage2-test'].includes(process.argv[2])) {
   const o = path.resolve(process.argv[3] || ''), g = a => execFileSync('git', a, { cwd: d, encoding: 'utf8' }).trim(); if (!process.argv[3] || (o + path.sep).startsWith(path.resolve(d, '..') + path.sep)) throw new Error('설치본은 저장소 밖에 만드세요');
   if (process.argv[4] && g(['status', '--porcelain', '--', '.'])) throw new Error('커밋하지 않은 변경이 있어 실제 설치본을 만들지 않음');
-  checkPublic(path.join(d, 'web')); const P = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : null, B = /^--stage/.test(process.argv[2]) ? stageBundle(P, g(['rev-parse', 'HEAD']), process.argv[2] === '--stage-test') : process.argv[2] === '--gas-test' ? testBundle(P && P.OWNER, g(['rev-parse', 'HEAD'])) : gasBundle(P, g(['rev-parse', 'HEAD'])); fs.mkdirSync(o, { recursive: true }); for (const f in B) fs.writeFileSync(path.join(o, f), B[f]); console.log('설치본 ' + Object.keys(B).length + '개 파일'); process.exit(0);
+  checkPublic(path.join(d, 'web')); const P = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : null, B = /^--stage/.test(process.argv[2]) ? stageBundle(P, g(['rev-parse', 'HEAD']), /-test$/.test(process.argv[2]), /^--stage2/.test(process.argv[2]) ? 'stage2.json' : 'stage1.json') : process.argv[2] === '--gas-test' ? testBundle(P && P.OWNER, g(['rev-parse', 'HEAD'])) : gasBundle(P, g(['rev-parse', 'HEAD'])); fs.mkdirSync(o, { recursive: true }); for (const f in B) fs.writeFileSync(path.join(o, f), B[f]); console.log('설치본 ' + Object.keys(B).length + '개 파일'); process.exit(0);
 }
 if (process.argv[2] === '--check') { checkPublic(process.argv[3]); process.exit(0); }
 const [, , out, tables, books] = process.argv;

@@ -601,6 +601,9 @@ var OPS2_CONTRACT = {
   "pipeline": {
    "book": "GONGU",
    "tab": "셀러영업(지희)",
+   "twinOk": [
+    "영업경로"
+   ],
    "need": [
     "셀러명",
     "제안제품"

@@ -39,15 +39,18 @@ var OPS2_GATE = (function () {
     if (!Array.isArray(skip)) throw new Error('이중 수집 제외 계정 설정 없음');
     skip = skip.map(acct);
     var h = head(values, src.need, src.scan), missing = src.cols.filter(function (c) { return h.idx[c] == null && (src.opt || []).indexOf(c) < 0; });
-    var body = values.slice(h.row + 1), allow = src.rowsAllow ? new RegExp(src.rowsAllow) : null, rows = [], total = 0, cellErr = 0, skipped = 0;
+    /* 판단에 쓰는 열의 머리글이 두 개 이상이면 어느 쪽이 맞는지 모른다 → 첫 칸을 고르지 않고 비워 두고 알린다. 두 번째 열까지 계약에 적힌 표(최종정산액#2 등)와 twinOk 는 예외 */
+    var twins = src.cols.filter(function (c) { return c.indexOf('#') < 0 && h.idx[c + '#2'] != null && src.cols.indexOf(c + '#2') < 0 && (src.twinOk || []).indexOf(c) < 0; }); twins.forEach(function (c) { h.idx[c] = null; });
+    var body = values.slice(h.row + 1), allow = src.rowsAllow ? new RegExp(src.rowsAllow) : null, rows = [], total = 0, cellErr = 0, skipped = 0, blank = 0;
     body.forEach(function (r, i) {
       if (!r || !r.some(function (x) { return x !== '' && x != null; })) return;
       total++;
       if (allow && !allow.test(String(r[h.idx[src.cols[0]]]))) return;
       if (src.skip && r[h.idx[src.skip.when[0]]] === src.skip.when[1] && skip.indexOf(acct(r[h.idx[src.skip.col]])) >= 0) { skipped++; return; }
       if (src.rowsWhere === 'goods') {
-        var g = function (k) { return r[h.idx[k]]; };
-        var live = g('재고관리') === 'Y' && !g('연결원본') && num(g('재고')) !== 0;
+        /* 재고가 빈칸·수식 오류·글자면 0개가 아니라 「재고 미확인」이라 남긴다. 숫자 0만 뺀다. 거르는 기준 칸 자체가 오류여도 남긴다 */
+        var g = function (k) { var v = h.idx[k] == null ? '' : r[h.idx[k]]; return v == null ? '' : v; }, err = function (k) { return CELL_ERR.test(String(g(k))); }, q = String(g('재고')).replace(/[,\s]/g, '');
+        var live = (g('재고관리') === 'Y' || err('재고관리')) && (!g('연결원본') || err('연결원본')) && !(/^[-+]?\d+(\.\d+)?$/.test(q) && Number(q) === 0); if (live && !/^[-+]?\d+(\.\d+)?$/.test(q)) blank++;
         if (!live && g('사방넷상태') !== '사방넷없음') return;
       }
       var out = src.cols.map(function (c) { var v = h.idx[c] == null ? '' : r[h.idx[c]]; if (v == null) return ''; if (CELL_ERR.test(String(v))) { cellErr++; return ''; } return v; });
@@ -55,7 +58,7 @@ var OPS2_GATE = (function () {
       out.push(h.row + 2 + i); rows.push(out);           // 마지막 칸 = 시트 행 번호 (근거 표시용)
     });
     if (src.must && !total) throw new Error('표가 비어 있음 (0행)');   // 0원이 아니라 수집 실패로 본다
-    return { cols: src.cols.concat(['_row']), rows: rows, n: total, missing: missing, cellErr: cellErr, skipped: skipped };
+    return { cols: src.cols.concat(['_row']), rows: rows, n: total, missing: missing, cellErr: cellErr, skipped: skipped, twins: twins, blank: blank };
   }
   return { key: key, num: num, acct: acct, head: head, project: project, bankMemo: bankMemo };
 })();
